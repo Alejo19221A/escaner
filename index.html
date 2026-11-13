@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#1a3d6d">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="iconos/favicon-32.png">
-  <link rel="stylesheet" href="estilos.css?v=2.3">
+ <link rel="stylesheet" href="estilos.css?v=2.5">
   <script src="libs/jspdf.umd.min.js"></script>
   <script src="libs/jszip.min.js"></script>
   <script src="libs/tesseract/tesseract.min.js"></script>
@@ -108,12 +108,16 @@
     <symbol id="i-check" viewBox="0 0 24 24">
       <path d="M5 12l5 5 9-10" />
     </symbol>
+    <symbol id="i-ver" viewBox="0 0 24 24">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </symbol>
   </svg>
 
   <!-- Cabecera: nombre y modo (tocar para cambiar) -->
   <header class="cabecera">
     <h1>Escáner</h1>
-    <button id="modoBtn">Documento</button>
+    <span id="modoBtn"></span>
   </header>
 
   <!-- Aviso flotante: app.js escribe en #estado y se muestra en #aviso -->
@@ -197,6 +201,9 @@
   <div id="hoja" class="capaHoja">
     <div class="hojaCaja">
       <p id="hojaTitulo">Página</p>
+      <button data-accion="ver"><svg class="ic">
+          <use href="#i-ver" />
+        </svg>Ver página</button>
       <button data-accion="recorte"><svg class="ic">
           <use href="#i-recorte" />
         </svg>Ajustar recorte</button>
@@ -231,6 +238,12 @@
           <use href="#i-pdf" />
         </svg>Abrir PDF</button>
       <input type="file" accept="application/pdf" id="entradaPDF" hidden>
+      <button id="pacienteOpcionBtn"><svg class="ic">
+          <use href="#i-cambiar" />
+        </svg><span id="pacienteOpcionTexto">Modo Paciente (leer cédula): No</span></button>
+      <button id="calidadOpcionBtn"><svg class="ic">
+          <use href="#i-pdf" />
+        </svg><span id="calidadOpcionTexto">Calidad del PDF: Alta</span></button>
       <button id="usuarioBtn"><svg class="ic">
           <use href="#i-usuario" />
         </svg><span id="usuarioTexto">Usuario</span></button>
@@ -425,6 +438,36 @@
     </div>
   </div>
 
+  <!-- Ver una página en grande (2.5) -->
+  <div id="verDlg">
+    <div class="txCabecera">
+      <button id="verCerrar" aria-label="Cerrar"><svg class="ic">
+          <use href="#i-cerrar" />
+        </svg></button>
+      <span class="hiTitulo" id="verTitulo"></span>
+    </div>
+    <div id="verPagina"><img id="verImagen" alt=""></div>
+    <div class="viZoom">
+      <button id="verMas" aria-label="Acercar"><svg class="ic">
+          <use href="#i-mas" />
+        </svg></button>
+      <button id="verMenos" aria-label="Alejar"><svg class="ic">
+          <use href="#i-menos" />
+        </svg></button>
+      <button id="verAjustar" aria-label="Ver completo"><svg class="ic">
+          <use href="#i-ajustar" />
+        </svg></button>
+    </div>
+    <div class="verPie">
+      <button id="verAnterior"><svg class="ic">
+          <use href="#i-izq" />
+        </svg>Anterior</button>
+      <button id="verSiguiente">Siguiente<svg class="ic">
+          <use href="#i-der" />
+        </svg></button>
+    </div>
+  </div>
+
   <!-- ¿A dónde lo enviaste? (opcional) -->
   <div id="destinoDlg" class="capaHoja">
     <div class="hojaCaja">
@@ -440,7 +483,16 @@
       <button data-destino="" class="cerrarHoja">Omitir</button>
     </div>
   </div>
-
+  <!-- Elegir la calidad del PDF (2.5) -->
+  <div id="calidadDlg" class="capaHoja">
+    <div class="hojaCaja">
+      <p>Calidad del PDF (queda guardada para las próximas fotos)</p>
+      <button data-calidad="alta"><span><b>Alta</b> · como escáner de oficina</span></button>
+      <button data-calidad="media"><span><b>Media</b> · uso diario, PDF más liviano</span></button>
+      <button data-calidad="baja"><span><b>Baja</b> · envío rápido, letra grande</span></button>
+      <button data-calidad="" class="cerrarHoja">Cancelar</button>
+    </div>
+  </div>
   <!-- Nombre de quien usa el celular -->
   <div id="nombreDlg" class="capaCentro">
     <div class="caja">
@@ -455,11 +507,13 @@
     </div>
   </div>
 
-    <!-- Ventana propia para preguntas y avisos (2.4.1) -->
+  <!-- Ventana propia para preguntas y avisos (2.4.1) -->
   <div id="ventana" class="capaHoja">
     <div class="hojaCaja">
       <div class="veCabeza">
-        <svg class="ic"><use id="veIcono" href="#i-ok"/></svg>
+        <svg class="ic">
+          <use id="veIcono" href="#i-ok" />
+        </svg>
         <b id="veTitulo"></b>
       </div>
       <p id="veMensaje"></p>
@@ -472,8 +526,8 @@
     <div>Procesando...</div>
   </div>
 
-  <script src="app.js?v=2.4.1"></script>
-  <script src="historial.js?v=2.4.1"></script>
+  <script src="app.js?v=2.5"></script>
+  <script src="historial.js?v=2.5"></script>
 </body>
 
 </html>

@@ -1,5 +1,12 @@
-const VERSION = '2.4.1';
+const VERSION = '2.5';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
+// 2.5: calidad del PDF (se elige en Más y queda guardada). La foto recortada siempre queda a 200 DPI
+const CALIDADES = {
+    alta: { nombre: 'Alta', dpi: 200, jpg: 0.9 },
+    media: { nombre: 'Media', dpi: 150, jpg: 0.85 },
+    baja: { nombre: 'Baja', dpi: 100, jpg: 0.8 }
+};
+let calidad = CALIDADES[localStorage.getItem('calidadPDF')] ? localStorage.getItem('calidadPDF') : 'alta';
 const UMBRAL_NITIDEZ = 40;     // menor = acepta fotos más borrosas (se puede ajustar)
 const MINUTOS_INACTIVIDAD = 10; // después de este tiempo sin uso, se borran las páginas
 const MAX_ARCHIVOS_COMPARTIR = 10;               // Chrome deja compartir máximo 10 archivos a la vez
@@ -282,9 +289,12 @@ function marcarTipo() {
     document.body.classList.toggle('modoPaciente', tipoDoc === 'paciente');
     const barraCelular = document.querySelector('meta[name="theme-color"]');
     if (barraCelular) barraCelular.setAttribute('content', tipoDoc === 'paciente' ? '#0f6e56' : '#1a3d6d');
+    // 2.5: el modo se cambia desde Más, ya no desde la cabecera
+    document.getElementById('pacienteOpcionTexto').textContent =
+        `Modo Paciente (leer cédula): ${tipoDoc === 'paciente' ? 'Sí' : 'No'}`;
     actualizarCabecera();
 }
-document.getElementById('modoBtn').addEventListener('click', () => {
+document.getElementById('pacienteOpcionBtn').addEventListener('click', () => {
     tipoDoc = tipoDoc === 'paciente' ? 'normal' : 'paciente';
     localStorage.setItem('tipoDoc', tipoDoc);
     marcarTipo();
@@ -1158,15 +1168,18 @@ const CURVA_COLOR = crearCurva(0.05, 0.92, 1.1);
 const CURVA_BN = crearCurva(0.30, 0.88, 1.6);
 
 async function aplicarModo(pag, rec) {
-    // Si la página no se recortó, se reduce aquí a un tamaño razonable
+    // 2.5: el tamaño final depende de la calidad elegida en Más
+    const cal = CALIDADES[calidad];
     const f = formatoDePagina(rec.width, rec.height);
-    const maxLado = f.nombre === 'Proporcional' ? 2400 : Math.round(Math.max(f.w, f.h) / 25.4 * DPI);
+    const maxLado = f.nombre === 'Proporcional'
+        ? Math.round(2400 * cal.dpi / DPI)
+        : Math.round(Math.max(f.w, f.h) / 25.4 * cal.dpi);
     const { canvas: c } = copiaReducida(rec, maxLado);
     const ctx = c.getContext('2d');
 
     if (modo === 'color') { blanquearColor(ctx, c); afilar(c); }
     if (modo === 'bn') blancoNegro(c); // ya afila por dentro
-    const blob = await aBlob(c, 0.9);
+    const blob = await aBlob(c, cal.jpg);
     if (pag.finalURL) URL.revokeObjectURL(pag.finalURL);
     pag.finalBlob = blob;
     pag.finalURL = URL.createObjectURL(blob);
@@ -1371,6 +1384,52 @@ document.querySelectorAll('.modo').forEach(boton => {
         }
     });
 });
+
+// ---------- 8b. Calidad del PDF (2.5) ----------
+const calidadDlg = document.getElementById('calidadDlg');
+
+function marcarCalidad() {
+    document.getElementById('calidadOpcionTexto').textContent =
+        `Calidad del PDF: ${CALIDADES[calidad].nombre}`;
+}
+
+// Vuelve a armar las páginas con la calidad nueva (igual que al cambiar el filtro)
+async function rehacerPaginas() {
+    if (!paginas.length) return;
+    await mostrarCargando(true);
+    try {
+        for (const pag of paginas) {
+            const rec = await aCanvas(pag.recBlob);
+            await aplicarModo(pag, rec);
+            liberar(rec);
+        }
+        mostrarPaginas();
+        respaldarTodo();
+    } finally {
+        mostrarCargando(false);
+    }
+}
+
+document.getElementById('calidadOpcionBtn').addEventListener('click', () => {
+    calidadDlg.querySelectorAll('button[data-calidad]').forEach(b =>
+        b.classList.toggle('actual', b.dataset.calidad === calidad));
+    calidadDlg.classList.add('visible');
+});
+
+calidadDlg.addEventListener('click', async e => {
+    const boton = e.target.closest('button[data-calidad]');
+    if (e.target !== calidadDlg && !boton) return;
+    calidadDlg.classList.remove('visible');
+    const elegida = boton ? boton.dataset.calidad : '';
+    if (!elegida || elegida === calidad) return;
+    calidad = elegida;
+    localStorage.setItem('calidadPDF', calidad);
+    marcarCalidad();
+    estado.textContent = `✅ Calidad del PDF: ${CALIDADES[calidad].nombre}`;
+    await rehacerPaginas();
+});
+
+marcarCalidad();
 
 // ---------- 9. Mostrar, ordenar, girar y borrar páginas ----------
 function mostrarPaginas() {
@@ -2021,6 +2080,7 @@ function revisarInactividad() {
     if (!paginas.length) return;
     if (Date.now() - ultimaActividad < MINUTOS_INACTIVIDAD * 60000) return;
     if (document.getElementById('editor').classList.contains('visible')) return;
+    cerrarVerPagina(); // 2.5
     cerrarTexto();
     cerrarDialogo();
     empezarDeNuevo();
@@ -2866,13 +2926,73 @@ document.getElementById('selBorrar').addEventListener('click', async () => {
     estado.textContent = `✅ Se borraron ${n} ${n === 1 ? 'página' : 'páginas'}`;
 });
 
+// ---------- 15d. Ver una página en grande (2.5) ----------
+// Solo para mirar cómo quedó la hoja escaneada; no cambia nada
+const verDlg = document.getElementById('verDlg');
+const verPagina = document.getElementById('verPagina');
+let verIndice = -1;
+let verZoom = 1;
+
+function abrirVerPagina(i) {
+    if (!paginas[i]) return;
+    verIndice = i;
+    document.getElementById('verImagen').src = paginas[i].finalURL;
+    document.getElementById('verTitulo').textContent = `Página ${i + 1} de ${paginas.length}`;
+    document.getElementById('verAnterior').disabled = i === 0;
+    document.getElementById('verSiguiente').disabled = i === paginas.length - 1;
+    verDlg.classList.add('visible');
+    zoomVer(1);
+    verPagina.scrollTop = 0;
+}
+
+function cerrarVerPagina() {
+    verDlg.classList.remove('visible');
+    document.getElementById('verImagen').removeAttribute('src');
+    verIndice = -1;
+}
+
+// Zoom: mantiene en su sitio el punto que se está mirando
+function zoomVer(nuevo, cx = verPagina.clientWidth / 2, cy = verPagina.clientHeight / 2) {
+    nuevo = Math.min(4, Math.max(1, nuevo));
+    const f = nuevo / verZoom;
+    const x = verPagina.scrollLeft + cx, y = verPagina.scrollTop + cy;
+    verZoom = nuevo;
+    verPagina.style.setProperty('--zoom', nuevo);
+    verPagina.scrollLeft = x * f - cx;
+    verPagina.scrollTop = y * f - cy;
+}
+
+document.getElementById('verCerrar').addEventListener('click', cerrarVerPagina);
+document.getElementById('verMas').addEventListener('click', () => zoomVer(verZoom * 1.5));
+document.getElementById('verMenos').addEventListener('click', () => zoomVer(verZoom / 1.5));
+document.getElementById('verAjustar').addEventListener('click', () => zoomVer(1));
+document.getElementById('verAnterior').addEventListener('click', () => abrirVerPagina(verIndice - 1));
+document.getElementById('verSiguiente').addEventListener('click', () => abrirVerPagina(verIndice + 1));
+
+// Pellizco con dos dedos
+let verDist = 0, verZoomInicio = 1;
+const distanciaVer = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+verPagina.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) { verDist = distanciaVer(e.touches); verZoomInicio = verZoom; }
+}, { passive: true });
+verPagina.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || !verDist) return;
+    e.preventDefault();
+    const caja = verPagina.getBoundingClientRect();
+    const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - caja.left;
+    const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - caja.top;
+    zoomVer(verZoomInicio * distanciaVer(e.touches) / verDist, cx, cy);
+}, { passive: false });
+verPagina.addEventListener('touchend', e => { if (e.touches.length < 2) verDist = 0; });
+
 // ---------- 15b. Diseño 2.0: cabecera, menús y avisos flotantes ----------
 
 // Cabecera: muestra el modo y, en Paciente, la cédula leída de la primera página
 function actualizarCabecera() {
-    const btn = document.getElementById('modoBtn');
-    const poner = texto => { btn.innerHTML = `<span>${texto}</span><svg class="ic"><use href="#i-cambiar"/></svg>`; };
-    if (tipoDoc !== 'paciente') { poner('Documento'); return; }
+    // 2.5: solo informa el modo (ya no es un botón); en Documento no se muestra nada
+    const etiqueta = document.getElementById('modoBtn');
+    const poner = texto => { etiqueta.innerHTML = texto ? `<span>${texto}</span>` : ''; };
+    if (tipoDoc !== 'paciente') { poner(''); return; }
     poner('Paciente');
     const pag = paginas[0];
     if (!pag) return;
@@ -2902,6 +3022,7 @@ hoja.addEventListener('click', e => {
     paginaMenu = -1;
     if (!boton || i < 0 || !paginas[i]) return;
     const accion = boton.dataset.accion;
+    if (accion === 'ver') abrirVerPagina(i);
     if (accion === 'recorte') editarPagina(i);
     if (accion === 'girar') rotarPagina(i);
     if (accion === 'seleccionar') entrarSeleccion(paginas[i].id);

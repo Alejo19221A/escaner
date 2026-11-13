@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Generar íconos – Escáner</title>
+  <style>
+    body { font-family: sans-serif; background: #f2f4f7; color: #1f2937; padding: 20px; }
+    h1 { color: #1a3d6d; font-size: 22px; }
+    .fila { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; margin: 20px 0; }
+    .fila div { text-align: center; font-size: 13px; color: #555; }
+    canvas { display: block; margin: 0 auto 6px;
+             background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+    button { padding: 14px 22px; font-size: 16px; border: none; border-radius: 12px;
+             background: #1a73e8; color: white; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Íconos de la app Escáner</h1>
+  <p>Toca el botón: se descargan 4 imágenes. Guárdalas en la carpeta <b>iconos/</b> del proyecto, con estos mismos nombres.</p>
+  <div class="fila" id="vista"></div>
+  <button id="descargar">Descargar los 4 íconos</button>
+
+  <script>
+    const ICONOS = [
+      { nombre: 'icono-192.png', tam: 192, maskable: false },
+      { nombre: 'icono-512.png', tam: 512, maskable: false },
+      { nombre: 'icono-maskable-512.png', tam: 512, maskable: true },
+      { nombre: 'favicon-32.png', tam: 32, maskable: false }
+    ];
+
+    // Fondo azul marino con el mismo dibujo de "escanear" que usa la app
+    function dibujar(tam, maskable) {
+      const c = document.createElement('canvas');
+      c.width = c.height = tam;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#1a3d6d';
+      if (maskable) {
+        ctx.fillRect(0, 0, tam, tam); // Android recorta la forma (círculo, gota...)
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(0, 0, tam, tam, tam * 0.22);
+        ctx.fill();
+      }
+      const g = tam * (maskable ? 0.6 : 0.75) / 24;
+      ctx.save();
+      ctx.translate(tam / 2 - 12 * g, tam / 2 - 12 * g);
+      ctx.scale(g, g);
+      ctx.strokeStyle = 'white';
+      ctx.lineWidth = tam < 64 ? 2.4 : 1.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke(new Path2D('M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3'));
+      ctx.stroke(new Path2D('M8 9h8M8 12h8M8 15h5'));
+      ctx.restore();
+      return c;
+    }
+
+    const lienzos = ICONOS.map(i => {
+      const c = dibujar(i.tam, i.maskable);
+      c.style.width = c.style.height = Math.min(i.tam, 160) + 'px';
+      const caja = document.createElement('div');
+      caja.appendChild(c);
+      caja.appendChild(document.createTextNode(i.nombre));
+      document.getElementById('vista').appendChild(caja);
+      return c;
+    });
+
+    document.getElementById('descargar').onclick = async () => {
+      for (let k = 0; k < ICONOS.length; k++) {
+        const blob = await new Promise(r => lienzos[k].toBlob(r, 'image/png'));
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = ICONOS[k].nombre;
+        a.click();
+        await new Promise(r => setTimeout(r, 500));
+      }
+    };
+  </script>
+</body>
+</html>
