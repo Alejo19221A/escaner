@@ -534,3 +534,64 @@ async function importarPDF(archivo) {
         mostrarCargando(false);
     }
 }
+
+// ---------- Recibir desde "Compartir" de otra app (2.5) ----------
+// El service worker guarda un instante lo que llega y abre la app con ?recibir=1.
+// Aquí se recoge, se borra esa copia y se agrega como Galería o Abrir PDF.
+async function leerRecibidos() {
+    if (!new URLSearchParams(location.search).has('recibir')) return [];
+    history.replaceState(null, '', location.pathname); // quita ?recibir=1 de la dirección
+    if (!('caches' in window)) return [];
+    const caja = await caches.open('recibidos');
+    const llaves = (await caja.keys()).sort((a, b) => a.url.localeCompare(b.url));
+    const lista = [];
+    for (const llave of llaves) {
+        const r = await caja.match(llave);
+        if (!r) continue;
+        const nombre = decodeURIComponent(r.headers.get('X-Nombre') || 'archivo');
+        const tipo = r.headers.get('Content-Type') || '';
+        lista.push(new File([await r.blob()], nombre, { type: tipo }));
+    }
+    await caches.delete('recibidos'); // no queda ninguna copia guardada
+    return lista;
+}
+
+// Va en la fila: primero se recupera el trabajo anterior y después entra lo recibido
+enCola(async () => {
+    let recibidos = [];
+    try { recibidos = await leerRecibidos(); } catch (err) { console.error(err); }
+    if (!recibidos.length) return;
+
+    const esPDF = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+    const esFoto = f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name);
+    const pdfs = recibidos.filter(esPDF);
+    let fotos = recibidos.filter(f => !esPDF(f) && esFoto(f));
+
+    if (!pdfs.length && !fotos.length) {
+        alert('Ese tipo de archivo no se puede abrir. Comparte fotos o PDF.');
+        return;
+    }
+
+    // PDF: igual que "Abrir PDF"
+    pdfs.forEach(archivo => enCola(() => importarPDF(archivo)));
+
+    // Fotos: igual que la Galería
+    if (fotos.length > 20) {
+        alert('Se pueden recibir hasta 20 fotos a la vez. Se tomarán las primeras 20.');
+        fotos = fotos.slice(0, 20);
+    }
+    if (fotos.length === 1) {
+        enCola(() => manejarFoto(fotos[0], true));
+    } else if (fotos.length > 1) {
+        const total = fotos.length;
+        const resumen = { borrosas: 0 };
+        fotos.forEach((archivo, i) =>
+            enCola(() => manejarFoto(archivo, true, { numero: i + 1, total, resumen })));
+        enCola(async () => {
+            const b = resumen.borrosas;
+            estado.textContent = b
+                ? `⚠️ Se agregaron ${total} fotos. ${b === 1 ? '1 salió borrosa' : b + ' salieron borrosas'}: revisa las marcadas en amarillo`
+                : `✅ Se agregaron ${total} fotos. Toca una para ajustar el recorte`;
+        });
+    }
+});

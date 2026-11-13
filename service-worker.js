@@ -4,10 +4,11 @@
 // Si no se cambia, los celulares NO reciben la versión nueva.
 // LIBRERIAS solo se cambia si se reemplaza o se agrega una librería en libs/.
 // =====================================================================
-const VERSION = '2.5';
+const VERSION = '2.6';
 const LIBRERIAS = '1';
 const CACHE_APP = `escaner-app-${VERSION}`;
 const CACHE_LIBS = `escaner-libs-${LIBRERIAS}`;
+const CACHE_RECIBIDOS = 'recibidos'; // 2.6: archivos que llegan desde Compartir (se borran al leerlos)
 
 // Archivos de la app (se descargan de nuevo en cada versión)
 const ARCHIVOS_APP = [
@@ -66,13 +67,40 @@ self.addEventListener('message', e => {
   if (e.data === 'actualizar') self.skipWaiting();
 });
 
+// 2.6: recibe los archivos que llegan desde "Compartir" de otra app (WhatsApp, correo...)
+// Los guarda un instante y abre la app con ?recibir=1; la app los recoge y los borra
+async function recibirCompartidos(pedido) {
+  try {
+    const datos = await pedido.formData();
+    const archivos = datos.getAll('archivos').filter(f => f && f.size);
+    await caches.delete(CACHE_RECIBIDOS); // por si quedó algo de una vez anterior
+    const caja = await caches.open(CACHE_RECIBIDOS);
+    for (let i = 0; i < archivos.length; i++) {
+      const a = archivos[i];
+      await caja.put(new Request(`recibido/${String(i).padStart(3, '0')}`), new Response(a, {
+        headers: { 'Content-Type': a.type || '', 'X-Nombre': encodeURIComponent(a.name || 'archivo') }
+      }));
+    }
+  } catch (err) {
+    console.error(err);
+  }
+  return Response.redirect(new URL('./?recibir=1', self.registration.scope).href, 303);
+}
+
 // Cada archivo que pide la app: primero la copia del celular; si no está, internet
 self.addEventListener('fetch', e => {
   const pedido = e.request;
+
+  // 2.6: archivos compartidos desde otra app
+  if (pedido.method === 'POST' && new URL(pedido.url).pathname.endsWith('/recibir')) {
+    e.respondWith(recibirCompartidos(pedido));
+    return;
+  }
+
   if (pedido.method !== 'GET' || !pedido.url.startsWith(self.registration.scope)) return;
   e.respondWith((async () => {
     const app = await caches.open(CACHE_APP);
-    if (pedido.mode === 'navigate') { // abrir la app (con o sin ?r=1)
+    if (pedido.mode === 'navigate') { // abrir la app (con o sin ?r=1 o ?recibir=1)
       return (await app.match('index.html')) || fetch(pedido);
     }
     const opciones = { ignoreSearch: true }; // estilos.css?v=2.4 = estilos.css
