@@ -398,3 +398,12 @@ body.seleccionando .barra { display: none; }
 
 /* ---------- Calidad del PDF (2.5) ---------- */
 #calidadDlg button.actual { background: var(--modo); color: white; }
+
+/* ---------- Mover páginas con el dedo (2.7) ---------- */
+.pagina { touch-action: manipulation; transition: transform 0.15s, opacity 0.15s; }
+.pagina.levantada { transform: scale(1.05); box-shadow: 0 6px 18px #0004; }
+.pagina.hueco { opacity: 0.25; }
+.fantasma { position: fixed !important; z-index: 35; margin: 0; box-sizing: border-box;
+            pointer-events: none; transform: scale(1.05) rotate(-2deg); opacity: 0.95;
+            box-shadow: 0 10px 24px #0005; }
+body.arrastrando { -webkit-user-select: none; user-select: none; }

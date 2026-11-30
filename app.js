@@ -1447,9 +1447,13 @@ function mostrarPaginas() {
             (pag.formato ? `<small>${pag.formato}</small>` : '') +
             (pag.borrosa ? '<div class="marcaBorrosa"><svg class="ic"><use href="#i-alerta"/></svg>Borrosa</div>' : '') +
             (modoSeleccion ? `<div class="check">${marcada ? '<svg class="ic"><use href="#i-check"/></svg>' : ''}</div>` : '');
-        d.onclick = () => (modoSeleccion ? alternarSeleccion(pag.id) : abrirMenuPagina(i));
-        // Mantener presionada: entra en modo selección
-        d.oncontextmenu = e => { e.preventDefault(); if (!modoSeleccion) entrarSeleccion(pag.id); };
+        d.dataset.id = pag.id; // 2.7: para moverla con el dedo
+        d.onclick = () => {
+            if (ignorarClic) return; // 2.7: venía de mantenerla presionada
+            if (modoSeleccion) alternarSeleccion(pag.id); else abrirMenuPagina(i);
+        };
+        // 2.7: mantener presionada lo maneja el bloque 15e (mover o seleccionar)
+        d.oncontextmenu = e => e.preventDefault();
         contenedor.appendChild(d);
     });
     const n = paginas.length;
@@ -2984,6 +2988,135 @@ verPagina.addEventListener('touchmove', e => {
     zoomVer(verZoomInicio * distanciaVer(e.touches) / verDist, cx, cy);
 }, { passive: false });
 verPagina.addEventListener('touchend', e => { if (e.touches.length < 2) verDist = 0; });
+// ---------- 15e. Mover páginas con el dedo (2.7) ----------
+// Mantener presionada una página: si se arrastra, se lleva a otro lugar;
+// si se suelta sin moverla, entra en "Seleccionar varias" (como antes)
+const contPaginas = document.getElementById('paginas');
+const ESPERA_ARRASTRE = 350; // milisegundos manteniendo presionado
+let arr = null;              // arrastre en curso
+let ignorarClic = false;     // el toque largo no debe abrir el menú de la página
+
+contPaginas.addEventListener('pointerdown', e => {
+    if (modoSeleccion || arr || !e.isPrimary || e.button !== 0) return;
+    const tarjeta = e.target.closest('.pagina');
+    if (!tarjeta) return;
+    arr = {
+        tarjeta, id: tarjeta.dataset.id, puntero: e.pointerId,
+        x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
+        listo: false, movido: false, fantasma: null,
+        inicio: paginas.findIndex(p => p.id === tarjeta.dataset.id)
+    };
+    arr.temporizador = setTimeout(levantarPagina, ESPERA_ARRASTRE);
+});
+
+// Pasó el tiempo sin mover el dedo: la página "se levanta"
+function levantarPagina() {
+    if (!arr) return;
+    arr.listo = true;
+    ignorarClic = true;
+    arr.tarjeta.classList.add('levantada');
+    document.body.classList.add('arrastrando');
+    if (navigator.vibrate) navigator.vibrate(30);
+}
+
+// Empezó a moverla: una copia sigue al dedo y la original queda como hueco
+function empezarArrastre() {
+    const r = arr.tarjeta.getBoundingClientRect();
+    const f = arr.tarjeta.cloneNode(true);
+    f.classList.remove('levantada');
+    f.classList.add('fantasma');
+    f.style.width = `${r.width}px`;
+    arr.dx = arr.x0 - r.left;
+    arr.dy = arr.y0 - r.top;
+    document.body.appendChild(f);
+    arr.fantasma = f;
+    arr.movido = true;
+    arr.tarjeta.classList.remove('levantada');
+    arr.tarjeta.classList.add('hueco');
+    moverFantasma();
+    requestAnimationFrame(desplazarSolo);
+}
+
+function moverFantasma() {
+    arr.fantasma.style.left = `${arr.x - arr.dx}px`;
+    arr.fantasma.style.top = `${arr.y - arr.dy}px`;
+}
+
+// Si el dedo pasa sobre otra página, la que se arrastra toma su lugar
+function buscarDestino() {
+    const debajo = document.elementFromPoint(arr.x, arr.y);
+    const otra = debajo && debajo.closest('#paginas .pagina');
+    if (!otra || otra === arr.tarjeta) return;
+    const desde = paginas.findIndex(p => p.id === arr.id);
+    const hasta = paginas.findIndex(p => p.id === otra.dataset.id);
+    if (desde < 0 || hasta < 0) return;
+    const [pag] = paginas.splice(desde, 1);
+    paginas.splice(hasta, 0, pag);
+    contPaginas.insertBefore(arr.tarjeta, hasta > desde ? otra.nextSibling : otra);
+    contPaginas.querySelectorAll('.pagina > span').forEach((s, i) => { s.textContent = i + 1; });
+}
+
+// Cerca del borde de arriba o de abajo, la pantalla se desplaza sola
+function desplazarSolo() {
+    if (!arr || !arr.movido) return;
+    const arriba = 110, abajo = window.innerHeight - 160; // la barra de abajo tapa unos 90 px
+    let paso = 0;
+    if (arr.y < arriba) paso = -Math.min(20, Math.ceil((arriba - arr.y) / 6));
+    else if (arr.y > abajo) paso = Math.min(20, Math.ceil((arr.y - abajo) / 6));
+    if (paso) { window.scrollBy(0, paso); buscarDestino(); }
+    requestAnimationFrame(desplazarSolo);
+}
+
+document.addEventListener('pointermove', e => {
+    if (!arr || e.pointerId !== arr.puntero) return;
+    arr.x = e.clientX;
+    arr.y = e.clientY;
+    const recorrido = Math.hypot(arr.x - arr.x0, arr.y - arr.y0);
+    if (!arr.listo) {
+        if (recorrido > 10) limpiarArrastre(); // se movió antes de tiempo: quería desplazar la pantalla
+        return;
+    }
+    if (!arr.movido) {
+        if (recorrido > 8) empezarArrastre();
+        return;
+    }
+    moverFantasma();
+    buscarDestino();
+});
+
+// Mientras se arrastra, la pantalla no se desplaza con el dedo
+contPaginas.addEventListener('touchmove', e => {
+    if (arr && arr.listo) e.preventDefault();
+}, { passive: false });
+
+function limpiarArrastre() {
+    if (!arr) return;
+    clearTimeout(arr.temporizador);
+    if (arr.fantasma) arr.fantasma.remove();
+    arr.tarjeta.classList.remove('levantada', 'hueco');
+    document.body.classList.remove('arrastrando');
+    arr = null;
+}
+
+function terminarArrastre(e) {
+    if (!arr || e.pointerId !== arr.puntero) return;
+    const { listo, movido, id, inicio } = arr;
+    limpiarArrastre();
+    if (!listo) return; // toque normal: el clic abre el menú de la página
+    setTimeout(() => { ignorarClic = false; }, 300);
+    if (!movido) { // la mantuvo presionada sin moverla: seleccionar varias
+        if (e.type === 'pointerup') entrarSeleccion(id);
+        return;
+    }
+    const fin = paginas.findIndex(p => p.id === id);
+    mostrarPaginas();
+    if (fin !== inicio) {
+        respaldarSesion(); // el orden nuevo queda guardado
+        estado.textContent = `✅ Página movida al lugar ${fin + 1}`;
+    }
+}
+document.addEventListener('pointerup', terminarArrastre);
+document.addEventListener('pointercancel', terminarArrastre);
 
 // ---------- 15b. Diseño 2.0: cabecera, menús y avisos flotantes ----------
 
