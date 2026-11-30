@@ -1,4 +1,4 @@
-const VERSION = '2.10.3';
+const VERSION = '2.10.4';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). La foto recortada siempre queda a 200 DPI
 const CALIDADES = {
@@ -1856,6 +1856,9 @@ function fechaHora() {
 
 // 1023456789 → 1.023.456.789
 const formatoCedula = d => d.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// 2.11: peso de los PDF y desde cuánto se considera pesado para compartir
+const LIMITE_PESADO = 10 * 1024 * 1024; // 10 MB
+const textoMB = b => `${(b / 1048576).toLocaleString('es-CO', { maximumFractionDigits: 1 })} MB`;
 
 // Si hay una sola foto, siempre es "Todo en un PDF"
 const formaEfectiva = () => (paginas.length > 1 ? forma : 'uno');
@@ -2013,14 +2016,38 @@ function actualizarDialogo() {
         }
     }
 
+       // 2.11: peso del PDF y opción de hacerlo más liviano
+    const peso = pdfListo ? blobs.reduce((s, b) => s + b.size, 0) : 0;
+    const pesado = peso > LIMITE_PESADO && calidad !== 'baja' && paginas.some(p => !p.comoPDF);
+    const btnLiviano = document.getElementById('dlgLiviano');
+    btnLiviano.style.display = pesado ? 'block' : 'none';
+    if (pesado) btnLiviano.textContent =
+        `Pesa ${textoMB(peso)}: hacerlo más liviano (calidad ${calidad === 'alta' ? 'Media' : 'Baja'})`;
+
     if (!listo) {
         dlgArchivo.textContent = tipoDoc === 'normal'
             ? 'Escribe un nombre para cada archivo'
             : 'Completa la cédula y el nombre';
     } else {
-        dlgArchivo.textContent = n > 1 ? `📑 Se crearán ${n} PDF separados` : `📄 ${nombresFinales()[0]}`;
+        dlgArchivo.textContent = (n > 1 ? `📑 Se crearán ${n} PDF separados` : `📄 ${nombresFinales()[0]}`) +
+            (pdfListo ? ` · ${textoMB(peso)}` : '');
     }
 }
+
+// 2.11: botón "hacerlo más liviano": baja un nivel la calidad y vuelve a armar los PDF
+document.getElementById('dlgLiviano').addEventListener('click', async () => {
+    calidad = calidad === 'alta' ? 'media' : 'baja';
+    localStorage.setItem('calidadPDF', calidad);
+    marcarCalidad();
+    await rehacerPaginas();
+    sesionDlg++;
+    pdfsListos = {};
+    pdfsHechos = {};
+    loteActual = 0;
+    actualizarDialogo();
+    prepararPDFs();
+});
+
 
 // Arma los PDF de la opción elegida apenas se abre la ventana (una sola vez)
 function prepararPDFs() {
@@ -2209,9 +2236,11 @@ dlgCompartir.addEventListener('click', async () => {
     } catch (err) {
         if (err.name === 'AbortError') return; // cerró el menú de compartir
         console.error(err);
+               const pesoLote = pdfs.reduce((s, f) => s + f.size, 0); // 2.11
         avisar(err.name === 'NotAllowedError'
             ? '👆 El celular no dejó compartir. Toca "Compartir" otra vez; si sigue, usa "Guardar".'
-            : '❌ No se pudo compartir. Usa "Guardar".');
+            : `❌ No se pudo compartir (pesa ${textoMB(pesoLote)})\n` +
+              'Toca "Guardar" y adjúntalo desde Teams o WhatsApp con 📎, o hazlo más liviano.');
     }
 });
 

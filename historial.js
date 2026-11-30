@@ -101,7 +101,7 @@ document.getElementById('usuCancelar').addEventListener('click', () => nombreDlg
 document.getElementById('usuarioBtn').addEventListener('click', () => abrirNombre(false));
 
 // ---------- ¿A dónde lo enviaste? (opcional; recuerda la última elección) ----------
-const destinoActivo = () => localStorage.getItem('preguntarDestino') !== 'no';
+const destinoActivo = () => false; // ya no se pregunta a dónde se envió
 function actualizarOpcionDestino() {
     document.getElementById('destinoOpcionTexto').textContent =
         `Preguntar destino al compartir: ${destinoActivo() ? 'Sí' : 'No'}`;

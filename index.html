@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#1a3d6d">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="iconos/favicon-32.png">
-  <link rel="stylesheet" href="estilos.css?v=2.10.3">
+  <link rel="stylesheet" href="estilos.css?v=2.10.4">
   <script src="libs/jspdf.umd.min.js"></script>
   <script src="libs/jszip.min.js"></script>
   <script src="libs/tesseract/tesseract.min.js"></script>
@@ -153,8 +153,8 @@
     <div id="paginas"></div>
     <p id="ayudaPaginas">Toca una página para ajustarla · mantenla presionada para moverla o seleccionar varias</p>
   </main>
-      <!-- 2.10: traer las siguientes páginas de un PDF largo -->
-    <button id="tandaBtn"></button>
+  <!-- 2.10: traer las siguientes páginas de un PDF largo -->
+  <button id="tandaBtn"></button>
 
   <!-- Barra de abajo -->
   <nav class="barra">
@@ -253,7 +253,7 @@
       <button id="usuarioBtn"><svg class="ic">
           <use href="#i-usuario" />
         </svg><span id="usuarioTexto">Usuario</span></button>
-      <button id="destinoOpcionBtn"><svg class="ic">
+      <button id="destinoOpcionBtn" style="display:none"><svg class="ic">
           <use href="#i-compartir" />
         </svg><span id="destinoOpcionTexto">Preguntar destino al compartir: Sí</span></button>
       <button id="reportar"><svg class="ic">
@@ -302,6 +302,8 @@
       <p class="aviso" id="dlgAviso">Revisa que cada cédula coincida con su documento</p>
       <p class="aviso" id="dlgDuplicado"></p>
       <p id="dlgArchivo"></p>
+      <!-- 2.11: hacer el PDF más liviano si pesa mucho -->
+      <button id="dlgLiviano" class="botonSec" style="display:none"></button>
 
       <div class="filaDlg">
         <button id="dlgCancelar">Cancelar</button>
@@ -543,8 +545,8 @@
     <div>Procesando...</div>
   </div>
 
-  <script src="app.js?v=2.10.3"></script>
-  <script src="historial.js?v=2.10.3"></script>
+  <script src="app.js?v=2.10.4"></script>
+  <script src="historial.js?v=2.10.4"></script>
 </body>
 
 </html>
