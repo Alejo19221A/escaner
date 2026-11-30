@@ -1,4 +1,4 @@
-const VERSION = '2.8';
+const VERSION = '2.8.1';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). La foto recortada siempre queda a 200 DPI
 const CALIDADES = {
