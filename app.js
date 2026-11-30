@@ -1,4 +1,4 @@
-const VERSION = '2.10.2';
+const VERSION = '2.10.3';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). La foto recortada siempre queda a 200 DPI
 const CALIDADES = {
@@ -254,6 +254,7 @@ function respaldarPagina(pag) {
         formato: pag.formato,
         origen: pag.origen || null,  // 2.9
         comoPDF: !!pag.comoPDF,      // 2.9
+        filtro: pag.filtro || null,  // 2.10.3
         ocrResultado: pag.ocrListo ? pag.ocrResultado : null
     };
     enBD('paginas', tx => tx.objectStore('paginas').put(registro)).catch(errorRespaldo);
@@ -1194,7 +1195,8 @@ async function aplicarModo(pag, rec) {
     const { canvas: c } = copiaReducida(rec, maxLado);
     const ctx = c.getContext('2d');
 
-    const filtro = pag.comoPDF ? 'original' : modo; // 2.9: el PDF original no se filtra
+    // 2.9: el PDF original no se filtra · 2.10.3: cada página puede tener su propio filtro
+    const filtro = pag.comoPDF ? 'original' : (pag.filtro || modo);
     if (filtro === 'color') { blanquearColor(ctx, c); afilar(c); }
     if (filtro === 'bn') blancoNegro(c); // ya afila por dentro
     const blob = await aBlob(c, cal.jpg);
@@ -1385,30 +1387,55 @@ function marcarModo() {
 
 document.querySelectorAll('.modo').forEach(boton => {
     boton.addEventListener('click', async () => {
+        if (!paginas.length) { modo = boton.dataset.modo; marcarModo(); return; }
+
+        // 2.10.3: con páginas marcadas, el filtro se aplica solo a esas
+        if (modoSeleccion) {
+            const elegido = boton.dataset.modo;
+            const lista = paginas.filter(p => seleccionadas.has(p.id));
+            await mostrarCargando(true);
+            try {
+                for (const pag of lista) {
+                    if (pag.comoPDF && elegido === 'original') continue; // la del PDF se queda como viene
+                    pag.comoPDF = false;   // las del PDF pasan a escaneadas
+                    pag.filtro = elegido;  // esta página queda con su propio filtro
+                    if (pag.ligera) { await asegurarCalidad(pag); continue; }
+                    const rec = await aCanvas(pag.recBlob);
+                    await aplicarModo(pag, rec);
+                    liberar(rec);
+                    respaldarPagina(pag);
+                }
+                salirSeleccion();
+                respaldarSesion();
+                const nombre = { color: 'Color', bn: 'B/N', original: 'Original' }[elegido];
+                estado.textContent = `✅ ${nombre} en ${lista.length === 1 ? '1 página' : lista.length + ' páginas'}`;
+            } finally {
+                mostrarCargando(false);
+            }
+            return;
+        }
+
+        // Sin selección: el filtro se aplica a todas (como siempre)
         modo = boton.dataset.modo;
         marcarModo();
-        if (!paginas.length) return;
         // 2.9: las páginas del PDF original solo se escanean si se pide
         if (modo !== 'original' && paginas.some(p => p.comoPDF)) {
-            if (modoSeleccion) {
-                // con páginas marcadas, el filtro escanea solo esas (sin preguntar)
-                paginas.forEach(p => { if (seleccionadas.has(p.id)) p.comoPDF = false; });
-            } else {
-                const si = await preguntar('¿Escanear también las páginas del PDF?',
-                    'Sí, escanearlas', 'No, dejarlas como vienen',
-                    { mensaje: 'Quedarán como imagen con el filtro: el texto ya no se podrá seleccionar ni buscar.' });
-                if (si) paginas.forEach(p => { p.comoPDF = false; });
-            }
+            const si = await preguntar('¿Escanear también las páginas del PDF?',
+                'Sí, escanearlas', 'No, dejarlas como vienen',
+                { mensaje: 'Quedarán como imagen con el filtro: el texto ya no se podrá seleccionar ni buscar.' });
+            if (si) paginas.forEach(p => { p.comoPDF = false; });
         }
+        paginas.forEach(p => { p.filtro = null; }); // 2.10.3: todas vuelven al filtro de arriba
         await mostrarCargando(true);
         try {
             for (const pag of paginas) {
                 if (pag.comoPDF) continue; // sigue igual al original
+                if (pag.ligera) { await asegurarCalidad(pag); continue; }
                 const rec = await aCanvas(pag.recBlob);
                 await aplicarModo(pag, rec);
                 liberar(rec);
             }
-            if (modoSeleccion) salirSeleccion(); else mostrarPaginas(); // 2.9
+            mostrarPaginas();
             respaldarTodo();
         } finally {
             mostrarCargando(false);
@@ -3442,6 +3469,7 @@ async function recuperarTrabajo() {
                 formato: r.formato,
                 origen: r.origen || null,  // 2.9
                 comoPDF: !!r.comoPDF,      // 2.9
+                filtro: r.filtro || null,  // 2.10.3
                 lectura: null,
                 ocrPromesa: null,
                 ocrResultado: null,
