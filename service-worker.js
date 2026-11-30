@@ -4,7 +4,7 @@
 // Si no se cambia, los celulares NO reciben la versión nueva.
 // LIBRERIAS solo se cambia si se reemplaza o se agrega una librería en libs/.
 // =====================================================================
-const VERSION = '2.8.2';
+const VERSION = '2.10.1';
 const LIBRERIAS = '1';
 const CACHE_APP = `escaner-app-${VERSION}`;
 const CACHE_LIBS = `escaner-libs-${LIBRERIAS}`;
@@ -34,7 +34,9 @@ const ARCHIVOS_LIBS = [
   'libs/tesseract/worker.min.js',
   'libs/tesseract/tesseract-core-lstm.wasm.js',
   'libs/tesseract/tesseract-core-simd-lstm.wasm.js',
-  'libs/tesseract/spa.traineddata.gz'
+  'libs/tesseract/tesseract-core-simd-lstm.wasm.js',
+  'libs/tesseract/spa.traineddata.gz',
+  'libs/pdf-lib.min.js'
 ];
 
 // Instalar: guardar todo en el celular
@@ -69,10 +71,15 @@ self.addEventListener('message', e => {
 
 // 2.6: recibe los archivos que llegan desde "Compartir" de otra app (WhatsApp, correo...)
 // Los guarda un instante y abre la app con ?recibir=1; la app los recoge y los borra
+// 2.6: recibe los archivos que llegan desde "Compartir" de otra app (WhatsApp, correo...)
+// Los guarda un instante y abre la app con ?recibir=N (N = cuántos llegaron)
+// 2.10.1: si algo falla, deja una nota en "diagnostico" para que la app avise en qué paso
 async function recibirCompartidos(pedido) {
+  let resultado = '0';
+  let detalle = '';
   try {
     const datos = await pedido.formData();
-    const archivos = datos.getAll('archivos').filter(f => f && f.size);
+    const archivos = datos.getAll('archivos').filter(f => f && typeof f === 'object' && f.size);
     await caches.delete(CACHE_RECIBIDOS); // por si quedó algo de una vez anterior
     const caja = await caches.open(CACHE_RECIBIDOS);
     for (let i = 0; i < archivos.length; i++) {
@@ -81,10 +88,20 @@ async function recibirCompartidos(pedido) {
         headers: { 'Content-Type': a.type || '', 'X-Nombre': encodeURIComponent(a.name || 'archivo') }
       }));
     }
+    resultado = String(archivos.length);
+    if (!archivos.length) {
+      detalle = `campos recibidos: ${[...new Set(datos.keys())].join(', ') || 'ninguno'}`;
+      await caja.put(new Request('diagnostico'), new Response(detalle));
+    }
   } catch (err) {
-    console.error(err);
+    resultado = 'error';
+    detalle = String((err && err.message) || err).slice(0, 200);
+    try {
+      const caja = await caches.open(CACHE_RECIBIDOS);
+      await caja.put(new Request('diagnostico'), new Response(detalle));
+    } catch { /* sin espacio: la app igual avisa que hubo error */ }
   }
-  return Response.redirect(new URL('./?recibir=1', self.registration.scope).href, 303);
+  return Response.redirect(new URL(`./?recibir=${resultado}`, self.registration.scope).href, 303);
 }
 
 // Cada archivo que pide la app: primero la copia del celular; si no está, internet
@@ -94,6 +111,11 @@ self.addEventListener('fetch', e => {
   // 2.6: archivos compartidos desde otra app
   if (pedido.method === 'POST' && new URL(pedido.url).pathname.endsWith('/recibir')) {
     e.respondWith(recibirCompartidos(pedido));
+    return;
+  }
+    // 2.10.1: si el celular abre /recibir sin enviar el archivo (pedido GET), avisarlo
+  if (pedido.mode === 'navigate' && new URL(pedido.url).pathname.endsWith('/recibir')) {
+    e.respondWith(Response.redirect(new URL('./?recibir=get', self.registration.scope).href, 303));
     return;
   }
 

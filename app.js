@@ -1,4 +1,4 @@
-const VERSION = '2.8.1';
+const VERSION = '2.10.1';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). La foto recortada siempre queda a 200 DPI
 const CALIDADES = {
@@ -84,6 +84,12 @@ window.alert = mensaje => {
 //                lectura, datosDlg, ocrPromesa, ocrResultado, ocrListo, ocrHTML }
 // Se guardan comprimidas (Blob) para no llenar la memoria del celular
 const paginas = [];
+// 2.9: PDF abiertos "tal como vienen" (para armar el PDF final sin convertirlos en imagen)
+const pdfsOriginales = new Map(); // id → el archivo PDF original
+const pdfsAbiertos = new Map();   // id → el PDF ya leído por pdf-lib (para no leerlo dos veces)
+const docsPDFjs = new Map();      // 2.10: id → PDF abierto con PDF.js (para sacar páginas en alta)
+const TANDA_PDF = 30;             // 2.10: páginas que se traen de un PDF cada vez
+let pdfPendiente = null;          // 2.10: PDF largo a medio traer { id, total, limite, traidas }
 let modo = 'color';
 let tipoDoc = localStorage.getItem('tipoDoc') || 'normal'; // 'normal' o 'paciente'
 const estado = document.getElementById('estado');
@@ -246,6 +252,8 @@ function respaldarPagina(pag) {
         ancho: pag.ancho,
         alto: pag.alto,
         formato: pag.formato,
+        origen: pag.origen || null,  // 2.9
+        comoPDF: !!pag.comoPDF,      // 2.9
         ocrResultado: pag.ocrListo ? pag.ocrResultado : null
     };
     enBD('paginas', tx => tx.objectStore('paginas').put(registro)).catch(errorRespaldo);
@@ -261,6 +269,7 @@ function respaldarSesion() {
     const sesion = {
         orden: paginas.map(p => p.id),
         modo,
+        pendiente: pdfPendiente, // 2.10
         textos,
         revision: revisando ? { ids: txListaRevision.map(p => p.id), actual: txPag.id } : null
     };
@@ -269,11 +278,14 @@ function respaldarSesion() {
 
 function respaldarTodo() {
     paginas.forEach(respaldarPagina);
+    pdfsOriginales.forEach((blob, id) => respaldarPDF(id, blob)); // 2.9
     respaldarSesion();
 }
 
-function quitarPaginaRespaldo(id) {
-    enBD('paginas', tx => tx.objectStore('paginas').delete(id)).catch(err => console.error(err));
+// 2.9: guarda el PDF original en el celular, para armarlo igual si se recupera el trabajo
+function respaldarPDF(id, blob) {
+    if (!respaldoActivo) return;
+    enBD('sesion', tx => tx.objectStore('sesion').put(blob, 'pdf:' + id)).catch(errorRespaldo);
 }
 
 // Borra TODO lo guardado en el celular
@@ -432,8 +444,9 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
 }
 
 // leerCedula: en modo Paciente, si se lee la cédula de esta página (al abrir un PDF, solo las 2 primeras)
-async function agregarPagina(base, esquinas, leerCedula = true) {
-    const pagina = { id: nuevoId(), baseBlob: await aBlob(base, 0.92), esquinas, giro: 0 };
+async function agregarPagina(base, esquinas, leerCedula = true, origen = null) {
+    // 2.9: origen = { pdf, n } si la página viene de un PDF abierto (queda tal como viene)
+    const pagina = { id: nuevoId(), baseBlob: await aBlob(base, 0.92), esquinas, giro: 0, origen, comoPDF: !!origen };
     await procesarPagina(pagina, base);
     paginas.push(pagina);
     if (respaldoActivo) {
@@ -1177,8 +1190,9 @@ async function aplicarModo(pag, rec) {
     const { canvas: c } = copiaReducida(rec, maxLado);
     const ctx = c.getContext('2d');
 
-    if (modo === 'color') { blanquearColor(ctx, c); afilar(c); }
-    if (modo === 'bn') blancoNegro(c); // ya afila por dentro
+    const filtro = pag.comoPDF ? 'original' : modo; // 2.9: el PDF original no se filtra
+    if (filtro === 'color') { blanquearColor(ctx, c); afilar(c); }
+    if (filtro === 'bn') blancoNegro(c); // ya afila por dentro
     const blob = await aBlob(c, cal.jpg);
     if (pag.finalURL) URL.revokeObjectURL(pag.finalURL);
     pag.finalBlob = blob;
@@ -1370,14 +1384,27 @@ document.querySelectorAll('.modo').forEach(boton => {
         modo = boton.dataset.modo;
         marcarModo();
         if (!paginas.length) return;
+        // 2.9: las páginas del PDF original solo se escanean si se pide
+        if (modo !== 'original' && paginas.some(p => p.comoPDF)) {
+            if (modoSeleccion) {
+                // con páginas marcadas, el filtro escanea solo esas (sin preguntar)
+                paginas.forEach(p => { if (seleccionadas.has(p.id)) p.comoPDF = false; });
+            } else {
+                const si = await preguntar('¿Escanear también las páginas del PDF?',
+                    'Sí, escanearlas', 'No, dejarlas como vienen',
+                    { mensaje: 'Quedarán como imagen con el filtro: el texto ya no se podrá seleccionar ni buscar.' });
+                if (si) paginas.forEach(p => { p.comoPDF = false; });
+            }
+        }
         await mostrarCargando(true);
         try {
             for (const pag of paginas) {
+                if (pag.comoPDF) continue; // sigue igual al original
                 const rec = await aCanvas(pag.recBlob);
                 await aplicarModo(pag, rec);
                 liberar(rec);
             }
-            mostrarPaginas();
+            if (modoSeleccion) salirSeleccion(); else mostrarPaginas(); // 2.9
             respaldarTodo();
         } finally {
             mostrarCargando(false);
@@ -1446,6 +1473,7 @@ function mostrarPaginas() {
         d.innerHTML = `<img src="${pag.finalURL}" alt="Página ${i + 1}" draggable="false"><span>${i + 1}</span>` +
             (pag.formato ? `<small>${pag.formato}</small>` : '') +
             (pag.borrosa ? '<div class="marcaBorrosa"><svg class="ic"><use href="#i-alerta"/></svg>Borrosa</div>' : '') +
+            (pag.comoPDF ? '<div class="marcaPDF">PDF original</div>' : '') +
             (modoSeleccion ? `<div class="check">${marcada ? '<svg class="ic"><use href="#i-check"/></svg>' : ''}</div>` : '');
         d.dataset.id = pag.id; // 2.7: para moverla con el dedo
         d.onclick = () => {
@@ -1465,8 +1493,20 @@ function mostrarPaginas() {
     document.getElementById('nuevo').disabled = n === 0;
     actualizarCabecera();
     actualizarBarraSeleccion();
+    actualizarBotonTanda(); // 2.10
 }
 
+// 2.10: botón "Traer las páginas…" al final, si falta traer parte de un PDF
+function actualizarBotonTanda() {
+    const b = document.getElementById('tandaBtn');
+    const p = pdfPendiente;
+    const quedan = p ? p.limite - p.traidas : 0;
+    b.style.display = quedan > 0 && !modoSeleccion ? 'block' : 'none';
+    if (quedan > 0) {
+        const hasta = Math.min(p.limite, p.traidas + TANDA_PDF);
+        b.textContent = `Traer las páginas ${p.traidas + 1}–${hasta} (de ${p.total})`;
+    }
+}
 function moverPagina(i, direccion) {
     const j = i + direccion;
     if (j < 0 || j >= paginas.length) return;
@@ -1510,6 +1550,10 @@ async function editarPagina(i) {
         const esquinas = await abrirEditor(base, [pag.esquinas || esquinasCompletas(base)],
             '✏️ Ajusta el recuadro de la hoja');
         if (esquinas) {
+            // 2.9: en una página de PDF, si el recuadro no cambió, se deja como viene
+            const completas = esquinasCompletas(base);
+            if (pag.comoPDF && esquinas.every((p, k) => distancia(p, completas[k]) < 2)) return;
+            pag.comoPDF = false; // al recortarla, pasa a ser imagen escaneada
             await mostrarCargando(true);
             pag.esquinas = esquinas;
             if (pag.borrosa) pag.borrosa = medirNitidez(base, esquinas) < UMBRAL_NITIDEZ; // 2.3.1
@@ -1536,6 +1580,9 @@ function borrarPagina(i) {
 function empezarDeNuevo() {
     paginas.forEach(p => URL.revokeObjectURL(p.finalURL));
     paginas.length = 0;
+    pdfsOriginales.clear(); // 2.9
+    pdfsAbiertos.clear();
+    pdfPendiente = null; // 2.10
     mostrarPaginas();
     respaldoActivo = true;
     borrarRespaldo(); // también se borra la copia guardada en el celular
@@ -1553,7 +1600,21 @@ async function mostrarCargando(visible) {
 }
 
 // ---------- 10. Crear un PDF con las páginas indicadas ----------
+// 2.9: si hay páginas de un PDF abierto "tal como viene", se arma con pdf-lib copiando
+// esas páginas del original (texto seleccionable, mismo peso); las demás van como imagen
 async function crearPDF(lista = paginas) {
+    if (lista.some(p => p.comoPDF)) {
+        try {
+            return await crearPDFConOriginal(lista);
+        } catch (err) {
+            console.error(err); // si falla, se arma como antes: todo en imagen
+        }
+    }
+    return crearPDFImagenes(lista);
+}
+
+// Como siempre: cada página es una imagen (jsPDF)
+async function crearPDFImagenes(lista) {
     const { jsPDF } = window.jspdf;
     let doc;
     for (let i = 0; i < lista.length; i++) {
@@ -1566,6 +1627,57 @@ async function crearPDF(lista = paginas) {
         doc.addImage(datos, 'JPEG', 0, 0, f.w, f.h);
     }
     return doc.output('blob');
+}
+
+// Carga pdf-lib solo la primera vez que se necesita
+let pdfLibPromesa = null;
+function cargarPDFLib() {
+    if (!pdfLibPromesa) {
+        pdfLibPromesa = new Promise((resolve, reject) => {
+            if (window.PDFLib) { resolve(window.PDFLib); return; }
+            const s = document.createElement('script');
+            s.src = 'libs/pdf-lib.min.js';
+            s.onload = () => (window.PDFLib ? resolve(window.PDFLib) : reject(new Error('pdf-lib no cargó')));
+            s.onerror = () => reject(new Error('No se encontró libs/pdf-lib.min.js'));
+            document.head.appendChild(s);
+        });
+        pdfLibPromesa.catch(() => { pdfLibPromesa = null; });
+    }
+    return pdfLibPromesa;
+}
+
+// Abre el PDF original una sola vez (null si no se puede: con clave, dañado...)
+function abrirOriginal(id, PDFDocument) {
+    if (!pdfsAbiertos.has(id)) {
+        const blob = pdfsOriginales.get(id);
+        pdfsAbiertos.set(id, blob
+            ? blob.arrayBuffer().then(b => PDFDocument.load(b)).catch(err => { console.error(err); return null; })
+            : Promise.resolve(null));
+    }
+    return pdfsAbiertos.get(id);
+}
+
+async function crearPDFConOriginal(lista) {
+    const { PDFDocument, degrees } = await cargarPDFLib();
+    const nuevo = await PDFDocument.create();
+    const MM = 72 / 25.4; // de milímetros a puntos del PDF
+    for (const pag of lista) {
+        if (pag.comoPDF && pag.origen) {
+            const fuente = await abrirOriginal(pag.origen.pdf, PDFDocument);
+            if (fuente) {
+                const [copia] = await nuevo.copyPages(fuente, [pag.origen.n]);
+                if (pag.giro) copia.setRotation(degrees((copia.getRotation().angle + pag.giro) % 360));
+                nuevo.addPage(copia);
+                continue;
+            }
+        }
+        // Página escaneada (o el original no se pudo usar): va como imagen
+        const f = formatoDePagina(pag.ancho, pag.alto);
+        const imagen = await nuevo.embedJpg(await pag.finalBlob.arrayBuffer());
+        const hoja = nuevo.addPage([f.w * MM, f.h * MM]);
+        hoja.drawImage(imagen, { x: 0, y: 0, width: f.w * MM, height: f.h * MM });
+    }
+    return new Blob([await nuevo.save()], { type: 'application/pdf' });
 }
 
 // ---------- 11. Lector de texto (OCR), todo dentro del celular ----------
@@ -1943,7 +2055,12 @@ function puedeCompartir() {
 }
 
 // Abrir la ventana de guardar
-document.getElementById('pdf').addEventListener('click', () => {
+document.getElementById('pdf').addEventListener('click', async () => {
+    // 2.10: avisar si el PDF abierto no se trajo completo
+    const p = pdfPendiente;
+    if (p && p.traidas < p.total && !(await preguntar(
+        `El PDF tiene ${p.total} páginas y trajiste ${p.traidas}`, 'Seguir así', 'Volver',
+        { mensaje: 'Solo se guardan las páginas que están en la app. Para traer más, toca "Traer las páginas…" al final.', alerta: true }))) return;
     sesionDlg++;
     pdfsListos = {};
     pdfsHechos = {};
@@ -2904,6 +3021,9 @@ function actualizarBarraSeleccion() {
     const n = seleccionadas.size;
     document.getElementById('selCuenta').textContent = `${n} ${n === 1 ? 'seleccionada' : 'seleccionadas'}`;
     document.getElementById('selTodas').textContent = n === paginas.length ? 'Ninguna' : 'Todas';
+    // 2.9: "Escanear" solo aparece si hay páginas del PDF original marcadas
+    document.getElementById('selEscanear').style.display =
+        paginas.some(p => p.comoPDF && seleccionadas.has(p.id)) ? '' : 'none';
 }
 document.getElementById('selCancelar').addEventListener('click', salirSeleccion);
 document.getElementById('selTodas').addEventListener('click', () => {
@@ -2936,22 +3056,46 @@ const verDlg = document.getElementById('verDlg');
 const verPagina = document.getElementById('verPagina');
 let verIndice = -1;
 let verZoom = 1;
+let verURLAlta = null; // 2.10: imagen en alta solo para mirar (no se guarda)
+
+function soltarVerAlta() {
+    if (verURLAlta) { URL.revokeObjectURL(verURLAlta); verURLAlta = null; }
+}
 
 function abrirVerPagina(i) {
     if (!paginas[i]) return;
     verIndice = i;
-    document.getElementById('verImagen').src = paginas[i].finalURL;
+    const pag = paginas[i];
+    const img = document.getElementById('verImagen');
+    soltarVerAlta();
+    img.src = pag.finalURL;
     document.getElementById('verTitulo').textContent = `Página ${i + 1} de ${paginas.length}`;
     document.getElementById('verAnterior').disabled = i === 0;
     document.getElementById('verSiguiente').disabled = i === paginas.length - 1;
     verDlg.classList.add('visible');
     zoomVer(1);
     verPagina.scrollTop = 0;
+
+    // 2.10: si es una página liviana del PDF, se muestra en alta sacándola del original
+    if (pag.ligera && pag.origen) {
+        paginaEnAlta(pag.origen).then(async c => {
+            if (!c) return;
+            const rec = pag.giro ? rotarCanvas(c, pag.giro) : c;
+            const blob = await aBlob(rec, 0.9);
+            if (rec !== c) liberar(rec);
+            liberar(c);
+            if (verIndice !== i || paginas[i] !== pag) return; // ya pasó a otra página
+            soltarVerAlta();
+            verURLAlta = URL.createObjectURL(blob);
+            img.src = verURLAlta;
+        }).catch(err => console.error(err));
+    }
 }
 
 function cerrarVerPagina() {
     verDlg.classList.remove('visible');
     document.getElementById('verImagen').removeAttribute('src');
+    soltarVerAlta(); // 2.10
     verIndice = -1;
 }
 
@@ -2988,6 +3132,7 @@ verPagina.addEventListener('touchmove', e => {
     zoomVer(verZoomInicio * distanciaVer(e.touches) / verDist, cx, cy);
 }, { passive: false });
 verPagina.addEventListener('touchend', e => { if (e.touches.length < 2) verDist = 0; });
+
 // ---------- 15e. Mover páginas con el dedo (2.7) ----------
 // Mantener presionada una página: si se arrastra, se lleva a otro lugar;
 // si se suelta sin moverla, entra en "Seleccionar varias" (como antes)
@@ -3118,6 +3263,61 @@ function terminarArrastre(e) {
 document.addEventListener('pointerup', terminarArrastre);
 document.addEventListener('pointercancel', terminarArrastre);
 
+// ---------- 15f. Escanear solo algunas páginas del PDF (2.9) ----------
+// Desde el menú de la página o con "Seleccionar varias": esas pasan a escaneadas
+// con el filtro de arriba (Color o B/N); las demás siguen como vienen
+async function escanearPaginas(lista) {
+    lista = lista.filter(p => p.comoPDF);
+    if (!lista.length) return false;
+    if (modo === 'original') {
+        alert('Arriba está elegido "Original"\nElige Color o B/N y vuelve a intentarlo.');
+        return false;
+    }
+    await mostrarCargando(true);
+    try {
+        for (const pag of lista) {
+            pag.comoPDF = false;
+            const rec = await aCanvas(pag.recBlob);
+            await aplicarModo(pag, rec);
+            liberar(rec);
+            respaldarPagina(pag);
+        }
+        mostrarPaginas();
+        respaldarSesion();
+        estado.textContent = lista.length === 1
+            ? '✅ Se escaneó la página'
+            : `✅ Se escanearon ${lista.length} páginas`;
+        return true;
+    } finally {
+        mostrarCargando(false);
+    }
+}
+
+// Deshacer: la página vuelve a quedar como en el PDF (sin filtro ni recorte; conserva el giro)
+async function volverAlOriginal(pag) {
+    if (!pag.origen || pag.comoPDF || !pdfsOriginales.has(pag.origen.pdf)) return;
+    await mostrarCargando(true);
+    try {
+        const base = await aCanvas(pag.baseBlob);
+        pag.esquinas = null;
+        pag.comoPDF = true;
+        await procesarPagina(pag, base);
+        liberar(base);
+        mostrarPaginas();
+        respaldarPagina(pag);
+        respaldarSesion();
+        estado.textContent = '✅ La página volvió a quedar como en el PDF';
+    } finally {
+        mostrarCargando(false);
+    }
+}
+
+// Botón "Escanear" de la barra de selección
+document.getElementById('selEscanear').addEventListener('click', async () => {
+    const lista = paginas.filter(p => seleccionadas.has(p.id));
+    if (await escanearPaginas(lista)) salirSeleccion();
+});
+
 // ---------- 15b. Diseño 2.0: cabecera, menús y avisos flotantes ----------
 
 // Cabecera: muestra el modo y, en Paciente, la cédula leída de la primera página
@@ -3236,6 +3436,8 @@ async function recuperarTrabajo() {
                 ancho: r.ancho,
                 alto: r.alto,
                 formato: r.formato,
+                origen: r.origen || null,  // 2.9
+                comoPDF: !!r.comoPDF,      // 2.9
                 lectura: null,
                 ocrPromesa: null,
                 ocrResultado: null,
@@ -3248,6 +3450,17 @@ async function recuperarTrabajo() {
                 pag.ocrPromesa = Promise.resolve(r.ocrResultado);
             }
             paginas.push(pag);
+            // 2.9: recuperar los PDF originales; si alguno no está, esas páginas quedan como imagen
+            const idsPDF = [...new Set(paginas.filter(p => p.comoPDF && p.origen).map(p => p.origen.pdf))];
+            for (const idPDF of idsPDF) {
+                const blob = await enBD('sesion', tx => tx.objectStore('sesion').get('pdf:' + idPDF)).catch(() => null);
+                if (blob) pdfsOriginales.set(idPDF, blob);
+                else paginas.forEach(p => { if (p.origen && p.origen.pdf === idPDF) p.comoPDF = false; });
+            }
+            // 2.10: si había un PDF a medio traer, el botón vuelve a aparecer
+            if (sesion.pendiente && pdfsOriginales.has(sesion.pendiente.id)) pdfPendiente = sesion.pendiente;
+
+
         }
 
         // Quitar páginas guardadas que ya no hacen parte del documento

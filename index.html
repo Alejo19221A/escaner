@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#1a3d6d">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="iconos/favicon-32.png">
-  <link rel="stylesheet" href="estilos.css?v=2.8.2">
+  <link rel="stylesheet" href="estilos.css?v=2.10.1">
   <script src="libs/jspdf.umd.min.js"></script>
   <script src="libs/jszip.min.js"></script>
   <script src="libs/tesseract/tesseract.min.js"></script>
@@ -153,6 +153,8 @@
     <div id="paginas"></div>
     <p id="ayudaPaginas">Toca una página para ajustarla · mantenla presionada para moverla o seleccionar varias</p>
   </main>
+      <!-- 2.10: traer las siguientes páginas de un PDF largo -->
+    <button id="tandaBtn"></button>
 
   <!-- Barra de abajo -->
   <nav class="barra">
@@ -192,9 +194,13 @@
       </svg></button>
     <span id="selCuenta">0 seleccionadas</span>
     <button id="selTodas">Todas</button>
-    <button id="selBorrar" class="peligro"><svg class="ic">
+    <!-- 2.9: escanear las páginas del PDF marcadas -->
+    <button id="selEscanear"><svg class="ic">
+        <use href="#i-escanear" />
+      </svg>Escanear</button>
+    <button id="selBorrar" class="peligro" aria-label="Borrar"><svg class="ic">
         <use href="#i-borrar" />
-      </svg>Borrar</button>
+      </svg></button>
   </div>
 
   <!-- Menú de una página (al tocar una miniatura) -->
@@ -445,7 +451,7 @@
         </svg>Cerrar</button>
       <button data-abrir="escanear"><svg class="ic">
           <use href="#i-escanear" />
-        </svg>Escanear / Editar</button>
+        </svg>Abrir en la app</button>
     </div>
   </div>
 
@@ -537,8 +543,8 @@
     <div>Procesando...</div>
   </div>
 
-  <script src="app.js?v=2.8.2"></script>
-  <script src="historial.js?v=2.8.2"></script>
+  <script src="app.js?v=2.10.1"></script>
+  <script src="historial.js?v=2.10.1"></script>
 </body>
 
 </html>

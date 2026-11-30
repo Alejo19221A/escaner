@@ -413,3 +413,17 @@ body.arrastrando { -webkit-user-select: none; user-select: none; }
 #visorDlg.modoAbrir .viPie { display: none; }
 #visorDlg.modoAbrir .viPieAbrir { display: grid; }
 .viPieAbrir button[data-abrir="escanear"] { background: var(--modo); color: white; font-weight: bold; }
+
+/* ---------- Página de PDF original (2.9) ---------- */
+.marcaPDF { position: absolute; top: 38px; left: 10px; background: var(--marino); color: white;
+            font-size: 12px; font-weight: bold; padding: 2px 8px; border-radius: 6px; }
+
+            /* ---------- Escanear varias desde la selección (2.9) ---------- */
+#selCuenta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#barraSel #selBorrar { padding: 10px; }
+#barraSel #selEscanear { background: var(--modo); color: white; }
+
+/* ---------- Traer más páginas del PDF (2.10) ---------- */
+#tandaBtn { display: none; width: 100%; margin: 14px 0 0; padding: 14px; min-height: 48px;
+            border: 2px dashed var(--modo); border-radius: 12px; background: white;
+            color: var(--modo); font-size: 15px; font-weight: bold; }

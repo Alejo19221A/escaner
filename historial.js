@@ -1,5 +1,5 @@
 // =====================================================================
-// historial.js – Historial de envíos (versión 2.1.1)
+// historial.js – Historial de envíos, Abrir PDF y Recibir desde Compartir (versión 2.10.1)
 // Guarda en ESTE celular cada PDF que se comparte o se guarda, con su
 // registro: quién lo envió, cuándo, de qué paciente y cómo salió.
 // Se borra solo a los 7 días. Nada sale del celular.
@@ -300,8 +300,8 @@ let viURLs = [];        // imágenes de las páginas (se liberan al cerrar)
 let viTurno = 0;        // evita mezclar páginas si se abre otro PDF rápido
 let viZoom = 1;
 let pdfjsPromesa = null;
-let pdfEnVista = null;  // 2.8: PDF que se está mirando antes de escanearlo
-
+let pdfEnVista = null;  // 2.8: PDF que se está mirando antes de traerlo a la app
+const MAX_VISTA = 50;   // 2.10: la vista previa muestra hasta 50 páginas (para no llenar la memoria)
 
 // Carga PDF.js solo la primera vez que se necesita
 function cargarPDFjs() {
@@ -348,7 +348,8 @@ async function abrirVisor(r) {
         if (turno !== viTurno) return;
         viPaginas.innerHTML = '';
         const anchoMeta = Math.min(1400, Math.round(viPaginas.clientWidth * (window.devicePixelRatio || 1) * 1.5));
-        for (let n = 1; n <= doc.numPages; n++) {
+        const hastaN = Math.min(doc.numPages, MAX_VISTA); // 2.10: hasta 50 páginas
+        for (let n = 1; n <= hastaN; n++) {
             if (turno !== viTurno) return;
             const pagina = await doc.getPage(n);
             const base = pagina.getViewport({ scale: 1 });
@@ -367,6 +368,13 @@ async function abrirVisor(r) {
             img.src = url;
             img.alt = `Página ${n}`;
             viPaginas.appendChild(img);
+        }
+        // 2.10: si el PDF tiene más páginas, se avisa al final
+        if (doc.numPages > hastaN && turno === viTurno) {
+            const nota = document.createElement('p');
+            nota.className = 'viCargando';
+            nota.textContent = `Vista previa: primeras ${hastaN} de ${doc.numPages} páginas.`;
+            viPaginas.appendChild(nota);
         }
     } catch (err) {
         console.error(err);
@@ -478,8 +486,46 @@ actualizarUsuarioMenu();
 actualizarOpcionDestino();
 if (!usuarioActual()) abrirNombre(true);
 
-// ---------- Abrir PDF: convierte cada página de un PDF en una página escaneada ----------
-const MAX_PAGINAS_PDF = 30;
+// ---------- Abrir PDF: trae las páginas de un PDF a la app (2.9: tal como vienen) ----------
+const MAX_PAGINAS_PDF = 300; // 2.10: todas en alta calidad; se traen de a 30
+
+// 2.10: abre el PDF original con PDF.js una sola vez (para las siguientes tandas)
+function abrirPDFjs(id) {
+    if (!docsPDFjs.has(id)) {
+        const blob = pdfsOriginales.get(id);
+        const promesa = blob
+            ? cargarPDFjs()
+                .then(async lib => lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise)
+                .catch(err => { console.error(err); docsPDFjs.delete(id); return null; })
+            : Promise.resolve(null);
+        docsPDFjs.set(id, promesa);
+    }
+    return docsPDFjs.get(id);
+}
+
+// 2.10: dibuja una página del PDF a los DPI indicados, sin pasarse de maxLado píxeles
+async function renderizarPagina(doc, numero, dpi, maxLado) {
+    const pagina = await doc.getPage(numero);
+    let vista = pagina.getViewport({ scale: dpi / 72 });
+    const lado = Math.max(vista.width, vista.height);
+    if (lado > maxLado) vista = pagina.getViewport({ scale: (dpi / 72) * (maxLado / lado) });
+    const c = document.createElement('canvas');
+    c.width = Math.round(vista.width);
+    c.height = Math.round(vista.height);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, c.width, c.height);
+    await pagina.render({ canvasContext: ctx, viewport: vista }).promise;
+    pagina.cleanup();
+    return c;
+}
+
+// 2.10: una página del PDF original en alta (200 DPI); null si el original no está
+async function paginaEnAlta(origen) {
+    const doc = await abrirPDFjs(origen.pdf);
+    if (!doc) return null;
+    return renderizarPagina(doc, origen.n + 1, DPI, 2800);
+}
 
 document.getElementById('abrirPdfBtn').addEventListener('click', () => {
     document.getElementById('entradaPDF').click();
@@ -488,58 +534,78 @@ document.getElementById('entradaPDF').addEventListener('change', e => {
     const archivo = e.target.files[0];
     e.target.value = '';
     if (!archivo) return;
-    verPDFAntes(archivo); // 2.8: primero se mira; se escanea solo si se pide
+    verPDFAntes(archivo); // 2.8: primero se mira; se trae a la app solo si se pide
 });
 
 async function importarPDF(archivo) {
     const textoCargando = document.querySelector('#cargando div');
     await mostrarCargando(true);
-    let doc = null;
+    const idPDF = nuevoId();
     try {
         textoCargando.textContent = 'Abriendo PDF...';
         const lib = await cargarPDFjs();
-        const datos = new Uint8Array(await archivo.arrayBuffer());
         // isEvalSupported: false = protección contra PDF maliciosos
-        doc = await lib.getDocument({ data: datos, isEvalSupported: false }).promise;
+        const doc = await lib.getDocument({ data: new Uint8Array(await archivo.arrayBuffer()), isEvalSupported: false }).promise;
         const total = doc.numPages;
         if (total > MAX_PAGINAS_PDF &&
-            !(await preguntar(`El PDF tiene ${total} páginas. Se traerán las primeras ${MAX_PAGINAS_PDF}.`, 'Continuar', 'Cancelar'))) {
+            !(await preguntar(`El PDF tiene ${total} páginas. Se pueden traer hasta ${MAX_PAGINAS_PDF}, de a ${TANDA_PDF}.`, 'Continuar', 'Cancelar'))) {
+            doc.destroy();
             return;
         }
-        const cuantas = Math.min(total, MAX_PAGINAS_PDF);
-        for (let n = 1; n <= cuantas; n++) {
-            textoCargando.textContent = `Abriendo PDF: página ${n} de ${cuantas}...`;
-            const pagina = await doc.getPage(n);
-            // Tamaño a 200 DPI (el PDF mide en puntos: 72 por pulgada), sin pasarse de 2800 px
-            let vista = pagina.getViewport({ scale: DPI / 72 });
-            const lado = Math.max(vista.width, vista.height);
-            if (lado > 2800) vista = pagina.getViewport({ scale: (DPI / 72) * (2800 / lado) });
-            const c = document.createElement('canvas');
-            c.width = Math.round(vista.width);
-            c.height = Math.round(vista.height);
-            const ctx = c.getContext('2d');
-            ctx.fillStyle = 'white';
-            ctx.fillRect(0, 0, c.width, c.height);
-            await pagina.render({ canvasContext: ctx, viewport: vista }).promise;
-            pagina.cleanup();
-            await agregarPagina(c, null, n <= 2); // la cédula solo se busca en las 2 primeras
-            liberar(c);
-        }
-        estado.textContent = `✅ Se agregaron ${cuantas} ${cuantas === 1 ? 'página' : 'páginas'} del PDF`;
+        // 2.9: se guarda el PDF original para armarlo igual (sin convertirlo en imagen)
+        pdfsOriginales.set(idPDF, archivo);
+        docsPDFjs.set(idPDF, Promise.resolve(doc)); // 2.10: se reutiliza para las siguientes tandas
+        respaldarPDF(idPDF, archivo);
+        // 2.10: se trae de a 30; el botón del final trae las siguientes
+        pdfPendiente = { id: idPDF, total, limite: Math.min(total, MAX_PAGINAS_PDF), traidas: 0 };
     } catch (err) {
         console.error(err);
         estado.textContent = err && err.name === 'PasswordException'
             ? '❌ Ese PDF tiene contraseña: no se puede abrir'
             : '❌ No se pudo abrir el PDF';
+        return;
     } finally {
-        if (doc) doc.destroy();
         textoCargando.textContent = 'Procesando...';
         mostrarCargando(false);
     }
+    await traerTanda();
 }
 
+// 2.10: trae las siguientes 30 páginas del PDF abierto, todas en alta calidad
+async function traerTanda() {
+    const p = pdfPendiente;
+    if (!p || p.traidas >= p.limite) return;
+    const textoCargando = document.querySelector('#cargando div');
+    await mostrarCargando(true);
+    try {
+        const doc = await abrirPDFjs(p.id);
+        if (!doc) throw new Error('No se encontró el PDF original');
+        const desde = p.traidas + 1;
+        const hasta = Math.min(p.limite, p.traidas + TANDA_PDF);
+        for (let n = desde; n <= hasta; n++) {
+            textoCargando.textContent = `Abriendo PDF: página ${n} de ${hasta}...`;
+            const c = await renderizarPagina(doc, n, DPI, 2800);
+            p.traidas = n;
+            await agregarPagina(c, null, n <= 2, { pdf: p.id, n: n - 1 }); // la cédula solo en las 2 primeras
+            liberar(c);
+        }
+        estado.textContent = p.traidas < p.limite
+            ? `✅ Páginas ${desde}–${hasta} de ${p.total}. Para traer más, toca el botón al final`
+            : `✅ Se abrieron las ${p.traidas} páginas del PDF tal como vienen`;
+    } catch (err) {
+        console.error(err);
+        estado.textContent = '❌ No se pudieron traer las páginas del PDF';
+    } finally {
+        textoCargando.textContent = 'Procesando...';
+        mostrarCargando(false);
+        actualizarBotonTanda();
+        respaldarSesion();
+    }
+}
+document.getElementById('tandaBtn').addEventListener('click', () => enCola(traerTanda));
+
 // ---------- Vista previa al abrir un PDF (2.8, idea 53) ----------
-// Primero se mira; solo con "Escanear / Editar" se convierte en páginas.
+// Primero se mira; solo con "Abrir en la app" se traen las páginas.
 // Si se cierra, no queda nada guardado
 function verPDFAntes(archivo) {
     visorDlg.classList.add('modoAbrir');
@@ -561,15 +627,24 @@ setInterval(() => {
         Date.now() - ultimaActividad >= MINUTOS_INACTIVIDAD * 60000) cerrarVisor();
 }, 30000);
 
-// ---------- Recibir desde "Compartir" de otra app (2.5) ----------
-// El service worker guarda un instante lo que llega y abre la app con ?recibir=1.
-// Aquí se recoge, se borra esa copia y se agrega como Galería o Abrir PDF.
+// ---------- Recibir desde "Compartir" de otra app (2.6 / 2.10.1) ----------
+// El service worker guarda un instante lo que llega y abre la app con ?recibir=N.
+// Aquí se recoge, se borra esa copia y se abre como vista previa (PDF) o Galería (fotos).
+// 2.10.1: si no llega nada, se avisa en qué paso se perdió
 async function leerRecibidos() {
-    if (!new URLSearchParams(location.search).has('recibir')) return [];
-    history.replaceState(null, '', location.pathname); // quita ?recibir=1 de la dirección
-    if (!('caches' in window)) return [];
+    const llegada = new URLSearchParams(location.search).get('recibir');
+    if (llegada === null) return [];
+    history.replaceState(null, '', location.pathname); // quita ?recibir= de la dirección
+    if (!('caches' in window)) {
+        alert('⚠️ Este celular no deja recibir archivos desde Compartir.');
+        return [];
+    }
     const caja = await caches.open('recibidos');
-    const llaves = (await caja.keys()).sort((a, b) => a.url.localeCompare(b.url));
+    const nota = await caja.match('diagnostico');
+    const detalle = nota ? await nota.text() : '';
+    const llaves = (await caja.keys())
+        .filter(ll => ll.url.includes('/recibido/'))
+        .sort((a, b) => a.url.localeCompare(b.url));
     const lista = [];
     for (const llave of llaves) {
         const r = await caja.match(llave);
@@ -579,7 +654,33 @@ async function leerRecibidos() {
         lista.push(new File([await r.blob()], nombre, { type: tipo }));
     }
     await caches.delete('recibidos'); // no queda ninguna copia guardada
+
+    if (!lista.length) {
+        let motivo = `Llegaron ${llegada} archivos, pero se perdieron antes de abrirlos.`;
+        if (llegada === 'get') motivo = 'El celular abrió la app sin entregarle el archivo.';
+        if (llegada === 'error') motivo = `El archivo llegó, pero falló al guardarlo: ${detalle}`;
+        if (llegada === '0') motivo = `La app se abrió desde Compartir, pero sin archivos (${detalle || 'sin detalle'}).`;
+        alert(`⚠️ No se pudo recibir el archivo\n${motivo}\nCódigo: recibir=${llegada}`);
+    }
     return lista;
+}
+
+// 2.10.1: reconoce PDF y fotos por su contenido (WhatsApp a veces los manda sin nombre ni tipo)
+async function claseDeArchivo(f) {
+    try {
+        const b = new Uint8Array(await f.slice(0, 1024).arrayBuffer());
+        const inicio = String.fromCharCode(...b);
+        if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'foto';         // JPG
+        if (inicio.startsWith('\x89PNG')) return 'foto';                             // PNG
+        if (inicio.startsWith('RIFF') && inicio.slice(8, 12) === 'WEBP') return 'foto';
+        if (inicio.includes('%PDF-')) return 'pdf';
+    } catch (err) {
+        console.error(err);
+    }
+    // Si el contenido no lo dice, por el tipo o el nombre (como antes)
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return 'pdf';
+    if ((f.type || '').startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name)) return 'foto';
+    return '';
 }
 
 // Va en la fila: primero se recupera el trabajo anterior y después entra lo recibido
@@ -588,10 +689,9 @@ enCola(async () => {
     try { recibidos = await leerRecibidos(); } catch (err) { console.error(err); }
     if (!recibidos.length) return;
 
-    const esPDF = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-    const esFoto = f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name);
-    const pdfs = recibidos.filter(esPDF);
-    let fotos = recibidos.filter(f => !esPDF(f) && esFoto(f));
+    const clases = await Promise.all(recibidos.map(claseDeArchivo)); // 2.10.1: por contenido
+    const pdfs = recibidos.filter((f, i) => clases[i] === 'pdf');
+    let fotos = recibidos.filter((f, i) => clases[i] === 'foto');
 
     if (!pdfs.length && !fotos.length) {
         alert('Ese tipo de archivo no se puede abrir. Comparte fotos o PDF.');
@@ -601,6 +701,7 @@ enCola(async () => {
     // PDF: uno solo se muestra primero en vista previa (2.8); varios entran directo
     if (pdfs.length === 1) verPDFAntes(pdfs[0]);
     else pdfs.forEach(archivo => enCola(() => importarPDF(archivo)));
+
     // Fotos: igual que la Galería
     if (fotos.length > 20) {
         alert('Se pueden recibir hasta 20 fotos a la vez. Se tomarán las primeras 20.');
