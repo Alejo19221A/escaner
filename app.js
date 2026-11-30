@@ -1,4 +1,4 @@
-const VERSION = '2.10.1';
+const VERSION = '2.10.2';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). La foto recortada siempre queda a 200 DPI
 const CALIDADES = {
@@ -286,6 +286,10 @@ function respaldarTodo() {
 function respaldarPDF(id, blob) {
     if (!respaldoActivo) return;
     enBD('sesion', tx => tx.objectStore('sesion').put(blob, 'pdf:' + id)).catch(errorRespaldo);
+}
+
+function quitarPaginaRespaldo(id) {
+    enBD('paginas', tx => tx.objectStore('paginas').delete(id)).catch(err => console.error(err));
 }
 
 // Borra TODO lo guardado en el celular
