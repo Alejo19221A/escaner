@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#1a3d6d">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="iconos/favicon-32.png">
-  <link rel="stylesheet" href="estilos.css?v=2.6">
+  <link rel="stylesheet" href="estilos.css?v=2.8">
   <script src="libs/jspdf.umd.min.js"></script>
   <script src="libs/jszip.min.js"></script>
   <script src="libs/tesseract/tesseract.min.js"></script>
@@ -438,6 +438,16 @@
     </div>
   </div>
 
+      <!-- Vista previa al abrir un PDF (2.8) -->
+    <div class="viPie viPieAbrir">
+      <button data-abrir="cerrar"><svg class="ic">
+          <use href="#i-cerrar" />
+        </svg>Cerrar</button>
+      <button data-abrir="escanear"><svg class="ic">
+          <use href="#i-escanear" />
+        </svg>Escanear / Editar</button>
+    </div>
+
   <!-- Ver una página en grande (2.5) -->
   <div id="verDlg">
     <div class="txCabecera">
@@ -526,8 +536,8 @@
     <div>Procesando...</div>
   </div>
 
-  <script src="app.js?v=2.6"></script>
-  <script src="historial.js?v=2.6"></script>
+  <script src="app.js?v=2.8"></script>
+  <script src="historial.js?v=2.8"></script>
 </body>
 
 </html>

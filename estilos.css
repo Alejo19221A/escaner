@@ -407,3 +407,9 @@ body.seleccionando .barra { display: none; }
             pointer-events: none; transform: scale(1.05) rotate(-2deg); opacity: 0.95;
             box-shadow: 0 10px 24px #0005; }
 body.arrastrando { -webkit-user-select: none; user-select: none; }
+
+/* ---------- Vista previa al abrir un PDF (2.8) ---------- */
+.viPieAbrir { display: none; grid-template-columns: 1fr 1fr; }
+#visorDlg.modoAbrir .viPie { display: none; }
+#visorDlg.modoAbrir .viPieAbrir { display: grid; }
+.viPieAbrir button[data-abrir="escanear"] { background: var(--modo); color: white; font-weight: bold; }

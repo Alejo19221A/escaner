@@ -300,6 +300,8 @@ let viURLs = [];        // imágenes de las páginas (se liberan al cerrar)
 let viTurno = 0;        // evita mezclar páginas si se abre otro PDF rápido
 let viZoom = 1;
 let pdfjsPromesa = null;
+let pdfEnVista = null;  // 2.8: PDF que se está mirando antes de escanearlo
+let pdfEnVista = null;  // 2.8: PDF que se está mirando antes de escanearlo
 
 // Carga PDF.js solo la primera vez que se necesita
 function cargarPDFjs() {
@@ -378,9 +380,10 @@ async function abrirVisor(r) {
 
 function cerrarVisor() {
     viTurno++;
-    visorDlg.classList.remove('visible');
+    visorDlg.classList.remove('visible', 'modoAbrir'); // 2.8
     limpiarVisor();
     viRegistro = null;
+    pdfEnVista = null; // 2.8
 }
 document.getElementById('viCerrar').addEventListener('click', cerrarVisor);
 
@@ -485,7 +488,7 @@ document.getElementById('entradaPDF').addEventListener('change', e => {
     const archivo = e.target.files[0];
     e.target.value = '';
     if (!archivo) return;
-    enCola(() => importarPDF(archivo)); // en fila, igual que las fotos
+    verPDFAntes(archivo); // 2.8: primero se mira; se escanea solo si se pide
 });
 
 async function importarPDF(archivo) {
@@ -535,6 +538,29 @@ async function importarPDF(archivo) {
     }
 }
 
+// ---------- Vista previa al abrir un PDF (2.8, idea 53) ----------
+// Primero se mira; solo con "Escanear / Editar" se convierte en páginas.
+// Si se cierra, no queda nada guardado
+function verPDFAntes(archivo) {
+    visorDlg.classList.add('modoAbrir');
+    abrirVisor({ pdf: archivo, archivo: archivo.name || 'Documento.pdf' });
+    pdfEnVista = archivo; // después de abrirVisor
+}
+
+document.querySelector('.viPieAbrir').addEventListener('click', e => {
+    const boton = e.target.closest('button[data-abrir]');
+    if (!boton || !pdfEnVista) return;
+    const archivo = pdfEnVista;
+    cerrarVisor();
+    if (boton.dataset.abrir === 'escanear') enCola(() => importarPDF(archivo));
+});
+
+// La vista previa (abrir PDF o historial) también se cierra por inactividad
+setInterval(() => {
+    if (visorDlg.classList.contains('visible') &&
+        Date.now() - ultimaActividad >= MINUTOS_INACTIVIDAD * 60000) cerrarVisor();
+}, 30000);
+
 // ---------- Recibir desde "Compartir" de otra app (2.5) ----------
 // El service worker guarda un instante lo que llega y abre la app con ?recibir=1.
 // Aquí se recoge, se borra esa copia y se agrega como Galería o Abrir PDF.
@@ -572,9 +598,9 @@ enCola(async () => {
         return;
     }
 
-    // PDF: igual que "Abrir PDF"
-    pdfs.forEach(archivo => enCola(() => importarPDF(archivo)));
-
+    // PDF: uno solo se muestra primero en vista previa (2.8); varios entran directo
+    if (pdfs.length === 1) verPDFAntes(pdfs[0]);
+    else pdfs.forEach(archivo => enCola(() => importarPDF(archivo)));
     // Fotos: igual que la Galería
     if (fotos.length > 20) {
         alert('Se pueden recibir hasta 20 fotos a la vez. Se tomarán las primeras 20.');
