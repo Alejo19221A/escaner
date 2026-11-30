@@ -301,7 +301,7 @@ let viTurno = 0;        // evita mezclar páginas si se abre otro PDF rápido
 let viZoom = 1;
 let pdfjsPromesa = null;
 let pdfEnVista = null;  // 2.8: PDF que se está mirando antes de escanearlo
-let pdfEnVista = null;  // 2.8: PDF que se está mirando antes de escanearlo
+
 
 // Carga PDF.js solo la primera vez que se necesita
 function cargarPDFjs() {
