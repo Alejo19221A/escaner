@@ -1,4 +1,4 @@
-const VERSION = '2.12';
+const VERSION = '2.12.1';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
@@ -379,6 +379,7 @@ function pareceCaptura(archivo, base) {
 async function manejarFoto(archivo, deGaleria = false, lote = null) {
     const textoCargando = document.querySelector('#cargando div');
     if (lote) textoCargando.textContent = `Procesando foto ${lote.numero} de ${lote.total}...`;
+    else textoCargando.textContent = 'Buscando la hoja...'; // 2.12
     await mostrarCargando(true);
     let base = null;
     try {
@@ -423,34 +424,27 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
             return;
         }
 
-        // 2.13: el editor se abre de una con la foto; la hoja se busca mientras tanto
-        // y el recuadro se acomoda solo (si no lo has movido)
+        // Hasta 3 propuestas automáticas, afinadas en los bordes
+        let opciones = detectarCandidatos(base);
+        if (opciones.length) opciones = refinarVarias(base, opciones);
+        const detectada = opciones.length > 0;
+        const borrosa = detectada && medirNitidez(base, opciones[0]) < UMBRAL_NITIDEZ;
+
+        let mensaje = '✋ No encontré la hoja: ajusta el recuadro';
+        if (detectada) {
+            mensaje = opciones.length > 1
+                ? '✅ Revisa el recorte. ¿No es la hoja? Toca 🔄 Otra opción'
+                : '✅ Revisa el recorte y toca Listo';
+        }
+        if (borrosa) mensaje = '⚠️ La foto salió borrosa: toca Cancelar y tómala otra vez';
+
+        // Siempre se muestra el editor para confirmar
         mostrarCargando(false);
-        const esquinas = await abrirEditor(base, [esquinasPorDefecto(base)],
-            '🔍 Buscando la hoja...', true, false, control => {
-                setTimeout(() => {
-                    let opciones = [];
-                    try {
-                        opciones = detectarCandidatos(base);
-                        if (opciones.length) opciones = refinarVarias(base, opciones);
-                    } catch (err) { console.error(err); }
-                    const detectada = opciones.length > 0;
-                    const borrosa = detectada && medirNitidez(base, opciones[0]) < UMBRAL_NITIDEZ;
-                    let mensaje = '✋ No encontré la hoja: ajusta el recuadro';
-                    if (detectada) {
-                        mensaje = opciones.length > 1
-                            ? '✅ Revisa el recorte. ¿No es la hoja? Toca 🔄 Otra opción'
-                            : '✅ Revisa el recorte y toca Listo';
-                    }
-                    if (borrosa) mensaje = '⚠️ La foto salió borrosa: toca Cancelar y tómala otra vez';
-                    control.actualizar(detectada ? opciones : [esquinasPorDefecto(base)], mensaje, borrosa);
-                }, 60); // deja que el editor se vea antes de buscar
-            });
+        const esquinas = await abrirEditor(base, detectada ? opciones : [esquinasPorDefecto(base)],
+            mensaje, true, borrosa);
         if (!esquinas) { estado.textContent = 'Foto descartada'; return; }
 
-        await mostrarCargando(true);
-        await agregarPagina(base, esquinas);
-    } catch (err) {
+        await agregarPagina(base, esquinas); // 2.12: sin "Procesando": la hoja se termina por debajo
         console.error(err);
         estado.textContent = '❌ Hubo un error procesando la foto. Intenta de nuevo.';
     } finally {
