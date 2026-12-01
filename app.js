@@ -1,4 +1,4 @@
-const VERSION = '2.11';
+const VERSION = '2.11.1';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
@@ -383,7 +383,7 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
     let base = null;
     try {
         const img = await cargarImagen(archivo);
-        base = copiaReducida(img, 4000).canvas; // 2.11: 4000 px alcanzan para 300 DPI
+        base = copiaReducida(img, 3600).canvas; // 2.11.1: suficiente para 300 DPI, más rápido
         URL.revokeObjectURL(img.src);
 
         if (!opencvListo) { // plan B: sin recorte
@@ -458,8 +458,10 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
 // leerCedula: en modo Paciente, si se lee la cédula de esta página (al abrir un PDF, solo las 2 primeras)
 async function agregarPagina(base, esquinas, leerCedula = true, origen = null) {
     // 2.9: origen = { pdf, n } si la página viene de un PDF abierto (queda tal como viene)
-    const pagina = { id: nuevoId(), baseBlob: await aBlob(base, 0.95), esquinas, giro: 0, origen, comoPDF: !!origen };
+    const baseListo = aBlob(base, 0.95); // 2.11.1: la foto original se comprime mientras se endereza la hoja
+    const pagina = { id: nuevoId(), baseBlob: null, esquinas, giro: 0, origen, comoPDF: !!origen };
     await procesarPagina(pagina, base);
+    pagina.baseBlob = await baseListo; // 2.11.1
     paginas.push(pagina);
     if (respaldoActivo) {
         respaldarPagina(pagina);
@@ -1150,7 +1152,7 @@ function enderezar(base, esquinas) {
     const M = cv.getPerspectiveTransform(origen, destino);
     const plana = new cv.Mat();
     cv.warpPerspective(src, plana, M, new cv.Size(ancho, alto),
-        cv.INTER_CUBIC, cv.BORDER_REPLICATE, new cv.Scalar());
+        cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
 
     const salida = document.createElement('canvas');
     cv.imshow(salida, plana);
