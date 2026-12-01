@@ -1,4 +1,4 @@
-const VERSION = '2.11.1';
+const VERSION = '2.12';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
@@ -248,7 +248,7 @@ function errorRespaldo(err) {
 
 // Guarda las imágenes y la lectura de una página
 function respaldarPagina(pag) {
-    if (!respaldoActivo || !pag || !paginas.includes(pag)) return;
+    if (!respaldoActivo || !pag || !paginas.includes(pag) || !pag.finalBlob) return; // 2.12: aún se está procesando
     const registro = {
         id: pag.id,
         baseBlob: pag.baseBlob,
@@ -423,24 +423,29 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
             return;
         }
 
-        // Hasta 3 propuestas automáticas, afinadas en los bordes
-        let opciones = detectarCandidatos(base);
-        if (opciones.length) opciones = refinarVarias(base, opciones);
-        const detectada = opciones.length > 0;
-        const borrosa = detectada && medirNitidez(base, opciones[0]) < UMBRAL_NITIDEZ;
-
-        let mensaje = '✋ No encontré la hoja: ajusta el recuadro';
-        if (detectada) {
-            mensaje = opciones.length > 1
-                ? '✅ Revisa el recorte. ¿No es la hoja? Toca 🔄 Otra opción'
-                : '✅ Revisa el recorte y toca Listo';
-        }
-        if (borrosa) mensaje = '⚠️ La foto salió borrosa: toca Cancelar y tómala otra vez';
-
-        // Siempre se muestra el editor para confirmar
+        // 2.13: el editor se abre de una con la foto; la hoja se busca mientras tanto
+        // y el recuadro se acomoda solo (si no lo has movido)
         mostrarCargando(false);
-        const esquinas = await abrirEditor(base, detectada ? opciones : [esquinasPorDefecto(base)],
-            mensaje, true, borrosa);
+        const esquinas = await abrirEditor(base, [esquinasPorDefecto(base)],
+            '🔍 Buscando la hoja...', true, false, control => {
+                setTimeout(() => {
+                    let opciones = [];
+                    try {
+                        opciones = detectarCandidatos(base);
+                        if (opciones.length) opciones = refinarVarias(base, opciones);
+                    } catch (err) { console.error(err); }
+                    const detectada = opciones.length > 0;
+                    const borrosa = detectada && medirNitidez(base, opciones[0]) < UMBRAL_NITIDEZ;
+                    let mensaje = '✋ No encontré la hoja: ajusta el recuadro';
+                    if (detectada) {
+                        mensaje = opciones.length > 1
+                            ? '✅ Revisa el recorte. ¿No es la hoja? Toca 🔄 Otra opción'
+                            : '✅ Revisa el recorte y toca Listo';
+                    }
+                    if (borrosa) mensaje = '⚠️ La foto salió borrosa: toca Cancelar y tómala otra vez';
+                    control.actualizar(detectada ? opciones : [esquinasPorDefecto(base)], mensaje, borrosa);
+                }, 60); // deja que el editor se vea antes de buscar
+            });
         if (!esquinas) { estado.textContent = 'Foto descartada'; return; }
 
         await mostrarCargando(true);
@@ -456,12 +461,18 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
 }
 
 // leerCedula: en modo Paciente, si se lee la cédula de esta página (al abrir un PDF, solo las 2 primeras)
-async function agregarPagina(base, esquinas, leerCedula = true, origen = null) {
+async function agregarPagina(base, esquinas, leerCedula = true, origen = null, ligera = false) {
     // 2.9: origen = { pdf, n } si la página viene de un PDF abierto (queda tal como viene)
-    const baseListo = aBlob(base, 0.95); // 2.11.1: la foto original se comprime mientras se endereza la hoja
-    const pagina = { id: nuevoId(), baseBlob: null, esquinas, giro: 0, origen, comoPDF: !!origen };
-    await procesarPagina(pagina, base);
-    pagina.baseBlob = await baseListo; // 2.11.1
+    // 2.12: las fotos aparecen enseguida y la calidad máxima se prepara por debajo
+    const pagina = { id: nuevoId(), baseBlob: null, esquinas, giro: 0, origen, comoPDF: !!origen, ligera };
+    const enFondo = !origen;
+    if (enFondo) {
+        await vistaRapida(pagina, base);
+    } else {
+        const baseListo = aBlob(base, 0.95);
+        await procesarPagina(pagina, base);
+        pagina.baseBlob = await baseListo;
+    }
     paginas.push(pagina);
     if (respaldoActivo) {
         respaldarPagina(pagina);
@@ -472,10 +483,11 @@ async function agregarPagina(base, esquinas, leerCedula = true, origen = null) {
         respaldarTodo();
     }
     estado.textContent = esquinas
-        ? `✅ Página ${paginas.length} lista (${pagina.formato})`
-        : `📄 Página ${paginas.length} lista (sin recorte)`;
+        ? `✅ Página ${paginas.length} agregada (${pagina.formato})`
+        : `📄 Página ${paginas.length} agregada (sin recorte)`;
     mostrarPaginas();
-    if (tipoDoc === 'paciente' && leerCedula) leerPagina(pagina); // lee la cédula en segundo plano
+    if (enFondo) procesarEnFondo(pagina, base);
+    if (tipoDoc === 'paciente' && leerCedula) leerPagina(pagina); // lee la cédula cuando la hoja esté lista
     return pagina;
 }
 
@@ -500,6 +512,65 @@ async function procesarPagina(pag, base) {
     olvidarLectura(pag);
     await aplicarModo(pag, rec);
     if (rec !== base) liberar(rec);
+}
+// ---------- 2.12: procesar las fotos por debajo ----------
+// La página aparece enseguida con una vista rápida; la calidad máxima se prepara después,
+// una hoja a la vez, mientras se sigue escaneando
+let colaFondo = Promise.resolve();
+
+// Vista rápida: la hoja recortada y con filtro, pero pequeña (se hace en menos de un segundo)
+async function vistaRapida(pag, base) {
+    const { canvas: chico, escala } = copiaReducida(base, 1200);
+    const rec = pag.esquinas && opencvListo
+        ? enderezar(chico, pag.esquinas.map(p => ({ x: p.x * escala, y: p.y * escala })))
+        : chico;
+    const filtro = pag.filtro || modo;
+    if (filtro === 'color') blanquearColor(rec.getContext('2d'), rec);
+    if (filtro === 'bn') blancoNegro(rec);
+    const blob = await aBlob(rec, 0.8);
+    pag.finalURL = URL.createObjectURL(blob);
+    pag.formato = formatoDePagina(rec.width, rec.height).nombre;
+    pag.ancho = rec.width;
+    pag.alto = rec.height;
+    if (rec !== chico) liberar(rec);
+    liberar(chico);
+}
+
+// La calidad máxima, por debajo. pag.procesando = la tarea (null cuando termina)
+function procesarEnFondo(pag, base) {
+    const copia = document.createElement('canvas'); // copia propia: la foto original se libera afuera
+    copia.width = base.width;
+    copia.height = base.height;
+    copia.getContext('2d').drawImage(base, 0, 0);
+    const tarea = colaFondo = colaFondo.then(async () => {
+        try {
+            if (!paginas.includes(pag)) return; // la borraron antes de procesarla
+            const baseListo = aBlob(copia, 0.95);
+            let rec = pag.esquinas ? enderezar(copia, pag.esquinas) : copia;
+            if (pag.giro) {
+                const girada = rotarCanvas(rec, pag.giro);
+                if (rec !== copia) liberar(rec);
+                rec = girada;
+            }
+            pag.recBlob = await aBlob(rec);
+            await aplicarModo(pag, rec); // cambia la vista rápida por la definitiva
+            if (rec !== copia) liberar(rec);
+            pag.baseBlob = await baseListo;
+            if (paginas.includes(pag)) {
+                respaldarPagina(pag);
+                respaldarSesion();
+                mostrarPaginas();
+            }
+        } catch (err) {
+            console.error(err);
+            estado.textContent = '❌ No se pudo terminar una página. Bórrala y tómala otra vez.';
+        } finally {
+            liberar(copia);
+            if (pag.procesando === tarea) pag.procesando = null; // 2.12.1: si después la giraron, esa tarea sigue
+        }
+    });
+    pag.procesando = tarea;
+    return tarea;
 }
 
 // Mide qué tan nítida está la hoja (si es muy bajo, salió borrosa)
@@ -897,7 +968,7 @@ function esquinasCompletas(base) {
 }
 
 // ---------- 5. Editor: mover esquinas y lados (con lupa) y cambiar de propuesta ----------
-function abrirEditor(base, opciones, mensaje, permitirOtra = false, alerta = false) {
+function abrirEditor(base, opciones, mensaje, permitirOtra = false, alerta = false, alAbrir = null) {
     return new Promise(resolve => {
         const editor = document.getElementById('editor');
         const lienzo = document.getElementById('lienzo');
@@ -930,6 +1001,7 @@ function abrirEditor(base, opciones, mensaje, permitirOtra = false, alerta = fal
         let indice = 0;
         let pts = opciones[0].map(p => ({ ...p }));
         let arrastre = null; // lo que se está arrastrando: una esquina o un lado
+        let tocado = false; // 2.13: si ya moviste el recuadro, la búsqueda automática no lo cambia
 
         // Botón "Otra opción": muestra la siguiente propuesta automática
         const btnOpcion = document.getElementById('edOpcion');
@@ -1080,6 +1152,7 @@ function abrirEditor(base, opciones, mensaje, permitirOtra = false, alerta = fal
 
             if (arrastre) {
                 lienzo.setPointerCapture(e.pointerId);
+                tocado = true; // 2.13
                 dibujar();
             }
         };
@@ -1110,7 +1183,7 @@ function abrirEditor(base, opciones, mensaje, permitirOtra = false, alerta = fal
 
         lienzo.onpointerup = lienzo.onpointercancel = () => { arrastre = null; dibujar(); };
 
-        document.getElementById('edTodo').onclick = () => { pts = esquinasCompletas(base); dibujar(); };
+        document.getElementById('edTodo').onclick = () => { tocado = true; pts = esquinasCompletas(base); dibujar(); };
         document.getElementById('edCancelar').onclick = () => cerrar(null);
         document.getElementById('edListo').onclick = () => cerrar(ordenarEsquinas(pts));
         // "Listo y otra": guarda esta página y el mismo toque abre la cámara para la siguiente
@@ -1124,6 +1197,18 @@ function abrirEditor(base, opciones, mensaje, permitirOtra = false, alerta = fal
             liberar(vista);
             resolve(resultado);
         }
+        // 2.13: permite acomodar el recuadro cuando termina la búsqueda de la hoja
+        if (alAbrir) alAbrir({
+            actualizar(nuevas, texto, alertaNueva) {
+                if (cerrado) return;
+                opciones = nuevas;
+                btnOpcion.style.display = opciones.length > 1 ? '' : 'none';
+                if (!tocado) { indice = 0; pts = opciones[0].map(p => ({ ...p })); }
+                edMensaje.textContent = texto;
+                edMensaje.classList.toggle('alerta', !!alertaNueva);
+                dibujar();
+            }
+        });
 
         dibujar();
     });
@@ -1405,6 +1490,7 @@ document.querySelectorAll('.modo').forEach(boton => {
             const lista = paginas.filter(p => seleccionadas.has(p.id));
             await mostrarCargando(true);
             try {
+                await Promise.all(paginas.map(p => p.procesando)); // 2.12
                 for (const pag of lista) {
                     if (pag.comoPDF && elegido === 'original') continue; // la del PDF se queda como viene
                     pag.comoPDF = false;   // las del PDF pasan a escaneadas
@@ -1438,6 +1524,7 @@ document.querySelectorAll('.modo').forEach(boton => {
         paginas.forEach(p => { p.filtro = null; }); // 2.10.3: todas vuelven al filtro de arriba
         await mostrarCargando(true);
         try {
+            await Promise.all(paginas.map(p => p.procesando)); // 2.12
             for (const pag of paginas) {
                 if (pag.comoPDF) continue; // sigue igual al original
                 if (pag.ligera) { await asegurarCalidad(pag); continue; }
@@ -1466,6 +1553,7 @@ async function rehacerPaginas() {
     if (!paginas.length) return;
     await mostrarCargando(true);
     try {
+        await Promise.all(paginas.map(p => p.procesando)); // 2.12
         for (const pag of paginas) {
             const rec = await aCanvas(pag.recBlob);
             await aplicarModo(pag, rec);
@@ -1556,35 +1644,65 @@ function moverPagina(i, direccion) {
     respaldarSesion();
 }
 
-// Gira la página 90° (sentido del reloj); el giro se guarda para cuando se reajuste el recorte
-async function rotarPagina(i) {
-    const pag = paginas[i];
-    await mostrarCargando(true);
+// 2.12.1: girar la miniatura al instante (vista rápida)
+async function girarVista(pag) {
     try {
-        const rec = await aCanvas(pag.recBlob);
-        const girada = rotarCanvas(rec, 90);
-        liberar(rec);
-        pag.giro = ((pag.giro || 0) + 90) % 360;
-        pag.recBlob = await aBlob(girada);
-        olvidarLectura(pag);
-        await aplicarModo(pag, girada);
-        liberar(girada);
-        mostrarPaginas();
-        respaldarPagina(pag);
-        respaldarSesion();
-        if (tipoDoc === 'paciente' && paginas[0] === pag) leerPagina(pag); // volver a leer, ya derecha
+        const blob = await (await fetch(pag.finalURL)).blob();
+        const bmp = await createImageBitmap(blob, { resizeWidth: 700, resizeQuality: 'medium' });
+        const c = document.createElement('canvas');
+        c.width = bmp.width;
+        c.height = bmp.height;
+        c.getContext('2d').drawImage(bmp, 0, 0);
+        bmp.close();
+        const r = rotarCanvas(c, 90);
+        liberar(c);
+        const vista = await aBlob(r, 0.8);
+        liberar(r);
+        URL.revokeObjectURL(pag.finalURL);
+        pag.finalURL = URL.createObjectURL(vista);
+        [pag.ancho, pag.alto] = [pag.alto, pag.ancho];
     } catch (err) {
         console.error(err);
-        estado.textContent = '❌ No se pudo girar la página.';
-    } finally {
-        mostrarCargando(false);
     }
+}
+
+// Gira la página 90° (sentido del reloj): la miniatura gira de una y la calidad máxima se rehace por debajo
+async function rotarPagina(i) {
+    const pag = paginas[i];
+    if (!pag) return;
+    pag.giro = ((pag.giro || 0) + 90) % 360;
+    const turno = pag.turnoGiro = (pag.turnoGiro || 0) + 1;
+    await girarVista(pag);
+    mostrarPaginas();
+    estado.textContent = '↻ Página girada';
+    const tarea = colaFondo = colaFondo.then(async () => {
+        if (pag.turnoGiro !== turno || !paginas.includes(pag)) return; // la giraron otra vez o la borraron
+        let base = null;
+        try {
+            base = await aCanvas(pag.baseBlob);
+            await procesarPagina(pag, base); // endereza y gira desde la foto original, con el giro total
+            if (paginas.includes(pag)) {
+                respaldarPagina(pag);
+                respaldarSesion();
+                mostrarPaginas();
+                if (tipoDoc === 'paciente' && paginas[0] === pag) leerPagina(pag); // volver a leer, ya derecha
+            }
+        } catch (err) {
+            console.error(err);
+            estado.textContent = '❌ No se pudo girar la página.';
+        } finally {
+            liberar(base);
+            if (pag.procesando === tarea) pag.procesando = null;
+        }
+    });
+    pag.procesando = tarea;
 }
 
 async function editarPagina(i) {
     if (!opencvListo) return;
     const pag = paginas[i];
     await mostrarCargando(true);
+    await pag.procesando; // 2.12
     const base = await aCanvas(pag.baseBlob);
     mostrarCargando(false);
     try {
@@ -1644,6 +1762,7 @@ async function mostrarCargando(visible) {
 // 2.9: si hay páginas de un PDF abierto "tal como viene", se arma con pdf-lib copiando
 // esas páginas del original (texto seleccionable, mismo peso); las demás van como imagen
 async function crearPDF(lista = paginas) {
+    await Promise.all(lista.map(p => p.procesando)); // 2.12: espera las hojas que se procesan por debajo
     if (lista.some(p => p.comoPDF)) {
         try {
             return await crearPDFConOriginal(lista);
@@ -1763,6 +1882,7 @@ function lineasDe(data) {
 function ocrCompleto(pag) {
     if (!pag.ocrPromesa) {
         pag.ocrPromesa = (async () => {
+            await pag.procesando; // 2.12
             const rec = await aCanvas(pag.recBlob);
             const { canvas: c } = copiaReducida(rec, 2000);
             liberar(rec);
