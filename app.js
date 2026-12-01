@@ -1,4 +1,4 @@
-const VERSION = '2.12.1';
+const VERSION = '2.12.2';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
@@ -476,11 +476,11 @@ async function agregarPagina(base, esquinas, leerCedula = true, origen = null, l
         respaldoActivo = true;
         respaldarTodo();
     }
-    estado.textContent = esquinas
-        ? `✅ Página ${paginas.length} agregada (${pagina.formato})`
-        : `📄 Página ${paginas.length} agregada (sin recorte)`;
+    if (enFondo) procesarEnFondo(pagina, base); // 2.12.2: antes de dibujar, para que salga "Escaneando…"
+    estado.textContent = enFondo
+        ? `✅ Página ${paginas.length} agregada · escaneando en calidad máxima`
+        : `✅ Página ${paginas.length} lista (${pagina.formato})`;
     mostrarPaginas();
-    if (enFondo) procesarEnFondo(pagina, base);
     if (tipoDoc === 'paciente' && leerCedula) leerPagina(pagina); // lee la cédula cuando la hoja esté lista
     return pagina;
 }
@@ -530,7 +530,7 @@ async function vistaRapida(pag, base) {
     liberar(chico);
 }
 
-// La calidad máxima, por debajo. pag.procesando = la tarea (null cuando termina)
+/// La calidad máxima, por debajo. pag.procesando = la tarea (null cuando termina)
 function procesarEnFondo(pag, base) {
     const copia = document.createElement('canvas'); // copia propia: la foto original se libera afuera
     copia.width = base.width;
@@ -553,14 +553,15 @@ function procesarEnFondo(pag, base) {
             if (paginas.includes(pag)) {
                 respaldarPagina(pag);
                 respaldarSesion();
-                mostrarPaginas();
             }
         } catch (err) {
             console.error(err);
             estado.textContent = '❌ No se pudo terminar una página. Bórrala y tómala otra vez.';
         } finally {
             liberar(copia);
-            if (pag.procesando === tarea) pag.procesando = null; // 2.12.1: si después la giraron, esa tarea sigue
+            if (pag.procesando === tarea) pag.procesando = null; // si después la giraron, esa tarea sigue
+            // 2.12.2: quitar "Escaneando…" (si no se está arrastrando una página)
+            if (paginas.includes(pag) && !arr) mostrarPaginas();
         }
     });
     pag.procesando = tarea;
@@ -1592,11 +1593,12 @@ function mostrarPaginas() {
     paginas.forEach((pag, i) => {
         const marcada = seleccionadas.has(pag.id);
         const d = document.createElement('div');
-        d.className = 'pagina' + (marcada ? ' marcada' : '');
+        d.className = 'pagina' + (marcada ? ' marcada' : '') + (pag.procesando ? ' procesandose' : ''); // 2.12.2
         d.innerHTML = `<img src="${pag.finalURL}" alt="Página ${i + 1}" draggable="false"><span>${i + 1}</span>` +
             (pag.formato ? `<small>${pag.formato}</small>` : '') +
             (pag.borrosa ? '<div class="marcaBorrosa"><svg class="ic"><use href="#i-alerta"/></svg>Borrosa</div>' : '') +
             (pag.comoPDF ? '<div class="marcaPDF">PDF original</div>' : '') +
+            (pag.procesando ? '<div class="marcaProcesando"><span class="girando"></span>Escaneando…</div>' : '') + // 2.12.2
             (modoSeleccion ? `<div class="check">${marcada ? '<svg class="ic"><use href="#i-check"/></svg>' : ''}</div>` : '');
         d.dataset.id = pag.id; // 2.7: para moverla con el dedo
         d.onclick = () => {
@@ -1660,15 +1662,13 @@ async function girarVista(pag) {
     }
 }
 
-// Gira la página 90° (sentido del reloj): la miniatura gira de una y la calidad máxima se rehace por debajo
+/// Gira la página 90° (sentido del reloj): la miniatura gira de una y la calidad máxima se rehace por debajo
 async function rotarPagina(i) {
     const pag = paginas[i];
     if (!pag) return;
     pag.giro = ((pag.giro || 0) + 90) % 360;
     const turno = pag.turnoGiro = (pag.turnoGiro || 0) + 1;
     await girarVista(pag);
-    mostrarPaginas();
-    estado.textContent = '↻ Página girada';
     const tarea = colaFondo = colaFondo.then(async () => {
         if (pag.turnoGiro !== turno || !paginas.includes(pag)) return; // la giraron otra vez o la borraron
         let base = null;
@@ -1678,7 +1678,6 @@ async function rotarPagina(i) {
             if (paginas.includes(pag)) {
                 respaldarPagina(pag);
                 respaldarSesion();
-                mostrarPaginas();
                 if (tipoDoc === 'paciente' && paginas[0] === pag) leerPagina(pag); // volver a leer, ya derecha
             }
         } catch (err) {
@@ -1687,11 +1686,13 @@ async function rotarPagina(i) {
         } finally {
             liberar(base);
             if (pag.procesando === tarea) pag.procesando = null;
+            if (paginas.includes(pag) && !arr) mostrarPaginas(); // 2.12.2: quitar "Escaneando…"
         }
     });
     pag.procesando = tarea;
+    mostrarPaginas(); // 2.12.2: después de crear la tarea, para que salga "Escaneando…"
+    estado.textContent = '↻ Página girada';
 }
-
 async function editarPagina(i) {
     if (!opencvListo) return;
     const pag = paginas[i];
