@@ -1,4 +1,4 @@
-const VERSION = '2.12.2';
+const VERSION = '2.12.3';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
@@ -444,6 +444,8 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
             mensaje, true, borrosa);
         if (!esquinas) { estado.textContent = 'Foto descartada'; return; }
 
+        textoCargando.textContent = 'Guardando la hoja...'; // 2.12.2: aviso corto al tocar Listo
+        await mostrarCargando(true);
         await agregarPagina(base, esquinas); // 2.12: sin "Procesando": la hoja se termina por debajo
         console.error(err);
         estado.textContent = '❌ Hubo un error procesando la foto. Intenta de nuevo.';
