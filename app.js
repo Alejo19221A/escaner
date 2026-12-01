@@ -1,12 +1,19 @@
-const VERSION = '2.10.4';
+const VERSION = '2.11';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
-// 2.5: calidad del PDF (se elige en Más y queda guardada). La foto recortada siempre queda a 200 DPI
+// 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
+    maxima: { nombre: 'Máxima', dpi: 300, jpg: 0.95 }, // 2.11: letra pequeña, más nítida
     alta: { nombre: 'Alta', dpi: 200, jpg: 0.9 },
     media: { nombre: 'Media', dpi: 150, jpg: 0.85 },
     baja: { nombre: 'Baja', dpi: 100, jpg: 0.8 }
 };
-let calidad = CALIDADES[localStorage.getItem('calidadPDF')] ? localStorage.getItem('calidadPDF') : 'alta';
+const DPI_RECORTE = 300; // 2.11: la hoja recortada se guarda a 300 DPI (para poder sacar la Máxima)
+// 2.11: Máxima es la calidad por defecto; los celulares que tenían otra pasan a Máxima una sola vez
+if (!localStorage.getItem('calidadMaxima')) {
+    localStorage.setItem('calidadPDF', 'maxima');
+    localStorage.setItem('calidadMaxima', 'si');
+}
+let calidad = CALIDADES[localStorage.getItem('calidadPDF')] ? localStorage.getItem('calidadPDF') : 'maxima';
 const UMBRAL_NITIDEZ = 40;     // menor = acepta fotos más borrosas (se puede ajustar)
 const MINUTOS_INACTIVIDAD = 10; // después de este tiempo sin uso, se borran las páginas
 const MAX_ARCHIVOS_COMPARTIR = 10;               // Chrome deja compartir máximo 10 archivos a la vez
@@ -376,7 +383,7 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
     let base = null;
     try {
         const img = await cargarImagen(archivo);
-        base = copiaReducida(img, 3000).canvas; // 3000 px alcanzan para 200 DPI
+        base = copiaReducida(img, 4000).canvas; // 2.11: 4000 px alcanzan para 300 DPI
         URL.revokeObjectURL(img.src);
 
         if (!opencvListo) { // plan B: sin recorte
@@ -451,7 +458,7 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
 // leerCedula: en modo Paciente, si se lee la cédula de esta página (al abrir un PDF, solo las 2 primeras)
 async function agregarPagina(base, esquinas, leerCedula = true, origen = null) {
     // 2.9: origen = { pdf, n } si la página viene de un PDF abierto (queda tal como viene)
-    const pagina = { id: nuevoId(), baseBlob: await aBlob(base, 0.92), esquinas, giro: 0, origen, comoPDF: !!origen };
+    const pagina = { id: nuevoId(), baseBlob: await aBlob(base, 0.95), esquinas, giro: 0, origen, comoPDF: !!origen };
     await procesarPagina(pagina, base);
     paginas.push(pagina);
     if (respaldoActivo) {
@@ -1129,7 +1136,8 @@ function enderezar(base, esquinas) {
 
     // Tamaño final según el formato de la hoja
     const f = formatoDePagina(ancho, alto);
-    const maxLado = f.nombre === 'Proporcional' ? 2400 : Math.round(Math.max(f.w, f.h) / 25.4 * DPI);
+    // 2.11: se endereza a 300 DPI; después cada calidad la achica a su tamaño
+    const maxLado = f.nombre === 'Proporcional' ? 3600 : Math.round(Math.max(f.w, f.h) / 25.4 * DPI_RECORTE);
     const esc = Math.min(1, maxLado / Math.max(ancho, alto));
     ancho = Math.round(ancho * esc);
     alto = Math.round(alto * esc);
@@ -2016,7 +2024,7 @@ function actualizarDialogo() {
         }
     }
 
-       // 2.11: peso del PDF y opción de hacerlo más liviano
+    // 2.11: peso del PDF y opción de hacerlo más liviano
     const peso = pdfListo ? blobs.reduce((s, b) => s + b.size, 0) : 0;
     const pesado = peso > LIMITE_PESADO && calidad !== 'baja' && paginas.some(p => !p.comoPDF);
     const btnLiviano = document.getElementById('dlgLiviano');
@@ -2236,11 +2244,11 @@ dlgCompartir.addEventListener('click', async () => {
     } catch (err) {
         if (err.name === 'AbortError') return; // cerró el menú de compartir
         console.error(err);
-               const pesoLote = pdfs.reduce((s, f) => s + f.size, 0); // 2.11
+        const pesoLote = pdfs.reduce((s, f) => s + f.size, 0); // 2.11
         avisar(err.name === 'NotAllowedError'
             ? '👆 El celular no dejó compartir. Toca "Compartir" otra vez; si sigue, usa "Guardar".'
             : `❌ No se pudo compartir (pesa ${textoMB(pesoLote)})\n` +
-              'Toca "Guardar" y adjúntalo desde Teams o WhatsApp con 📎, o hazlo más liviano.');
+            'Toca "Guardar" y adjúntalo desde Teams o WhatsApp con 📎, o hazlo más liviano.');
     }
 });
 

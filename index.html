@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#1a3d6d">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="iconos/favicon-32.png">
-  <link rel="stylesheet" href="estilos.css?v=2.10.4">
+  <link rel="stylesheet" href="estilos.css?v=2.11">
   <script src="libs/jspdf.umd.min.js"></script>
   <script src="libs/jszip.min.js"></script>
   <script src="libs/tesseract/tesseract.min.js"></script>
@@ -506,6 +506,7 @@
   <div id="calidadDlg" class="capaHoja">
     <div class="hojaCaja">
       <p>Calidad del PDF (queda guardada para las próximas fotos)</p>
+      <button data-calidad="maxima"><span><b>Máxima</b> · letra pequeña, más nítida (PDF más pesado)</span></button>
       <button data-calidad="alta"><span><b>Alta</b> · como escáner de oficina</span></button>
       <button data-calidad="media"><span><b>Media</b> · uso diario, PDF más liviano</span></button>
       <button data-calidad="baja"><span><b>Baja</b> · envío rápido, letra grande</span></button>
@@ -545,8 +546,8 @@
     <div>Procesando...</div>
   </div>
 
-  <script src="app.js?v=2.10.4"></script>
-  <script src="historial.js?v=2.10.4"></script>
+  <script src="app.js?v=2.11"></script>
+  <script src="historial.js?v=2.11"></script>
 </body>
 
 </html>
