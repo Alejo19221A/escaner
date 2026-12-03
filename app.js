@@ -1,4 +1,4 @@
-const VERSION = '2.12.3';
+const VERSION = '2.13';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
@@ -509,6 +509,79 @@ async function procesarPagina(pag, base) {
     await aplicarModo(pag, rec);
     if (rec !== base) liberar(rec);
 }
+
+// ---------- 2.13: segundo trabajador (escaneo en paralelo) ----------
+// Escanea las hojas en otro "trabajador" para que la app no se trabe.
+// Si el celular no lo soporta o falla, la hoja se escanea como antes (aquí mismo)
+let trabajador = null;
+let trabajadorListo = null;            // promesa: true si quedó listo, false si no
+let pedidoId = 0;
+const pedidosTrabajador = new Map();   // id → { resolve, reject }
+
+function iniciarTrabajador() {
+    if (trabajadorListo) return trabajadorListo;
+    trabajadorListo = new Promise(resolve => {
+        if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') { resolve(false); return; }
+        try {
+            trabajador = new Worker('escaneo-worker.js');
+        } catch (err) { console.error(err); resolve(false); return; }
+        const tiempo = setTimeout(() => { console.error('El segundo trabajador no cargó a tiempo'); resolve(false); }, 45000);
+        trabajador.onmessage = e => {
+            const m = e.data;
+            if (m.tipo === 'listo') { clearTimeout(tiempo); resolve(true); return; }
+            if (m.tipo === 'error-inicio') { clearTimeout(tiempo); console.error(m.mensaje); resolve(false); return; }
+            const pedido = pedidosTrabajador.get(m.id);
+            if (!pedido) return;
+            pedidosTrabajador.delete(m.id);
+            if (m.ok) pedido.resolve(m); else pedido.reject(new Error(m.mensaje));
+        };
+        trabajador.onerror = e => {
+            console.error('Segundo trabajador:', e.message);
+            clearTimeout(tiempo);
+            resolve(false);
+            pedidosTrabajador.forEach(p => p.reject(new Error('El segundo trabajador falló')));
+            pedidosTrabajador.clear();
+        };
+    });
+    return trabajadorListo;
+}
+setTimeout(iniciarTrabajador, 4000); // arranca unos segundos después de abrir la app
+
+// Le pide al segundo trabajador escanear una hoja. fuente = la foto (canvas o Blob).
+// Devuelve las imágenes listas, o null si hay que escanearla aquí (plan B)
+async function escanearEnTrabajador(pag, fuente, conBase) {
+    if (!(await iniciarTrabajador())) return null;
+    let imagen;
+    try { imagen = await createImageBitmap(fuente); } catch (err) { console.error(err); return null; }
+    const id = ++pedidoId;
+    const filtro = pag.comoPDF ? 'original' : (pag.filtro || modo);
+    return new Promise(resolve => {
+        const tiempo = setTimeout(() => {
+            pedidosTrabajador.delete(id);
+            console.error('El segundo trabajador tardó demasiado');
+            resolve(null);
+        }, 90000);
+        pedidosTrabajador.set(id, {
+            resolve: r => { clearTimeout(tiempo); resolve(r); },
+            reject: err => { clearTimeout(tiempo); console.error(err); resolve(null); }
+        });
+        trabajador.postMessage({ id, imagen, esquinas: pag.esquinas, giro: pag.giro || 0, filtro, calidad, conBase }, [imagen]);
+    });
+}
+
+// Guarda en la página lo que devolvió el trabajador (lo mismo que hacía aplicarModo)
+function ponerResultado(pag, r) {
+    if (r.baseBlob) pag.baseBlob = r.baseBlob;
+    pag.recBlob = r.recBlob;
+    pag.finalBlob = r.finalBlob;
+    if (pag.finalURL) URL.revokeObjectURL(pag.finalURL);
+    pag.finalURL = URL.createObjectURL(r.finalBlob);
+    pag.ancho = r.ancho;
+    pag.alto = r.alto;
+    pag.formato = r.formato;
+}
+
+
 // ---------- 2.12: procesar las fotos por debajo ----------
 // La página aparece enseguida con una vista rápida; la calidad máxima se prepara después,
 // una hoja a la vez, mientras se sigue escaneando
@@ -532,7 +605,7 @@ async function vistaRapida(pag, base) {
     liberar(chico);
 }
 
-/// La calidad máxima, por debajo. pag.procesando = la tarea (null cuando termina)
+// La calidad máxima, por debajo. pag.procesando = la tarea (null cuando termina)
 function procesarEnFondo(pag, base) {
     const copia = document.createElement('canvas'); // copia propia: la foto original se libera afuera
     copia.width = base.width;
@@ -541,17 +614,24 @@ function procesarEnFondo(pag, base) {
     const tarea = colaFondo = colaFondo.then(async () => {
         try {
             if (!paginas.includes(pag)) return; // la borraron antes de procesarla
-            const baseListo = aBlob(copia, 0.95);
-            let rec = pag.esquinas ? enderezar(copia, pag.esquinas) : copia;
-            if (pag.giro) {
-                const girada = rotarCanvas(rec, pag.giro);
+            // 2.13: primero con el segundo trabajador (la app no se traba)
+            const r = await escanearEnTrabajador(pag, copia, true);
+            if (r) {
+                ponerResultado(pag, r);
+            } else {
+                // Plan B: aquí mismo, como en la 2.12
+                const baseListo = aBlob(copia, 0.95);
+                let rec = pag.esquinas ? enderezar(copia, pag.esquinas) : copia;
+                if (pag.giro) {
+                    const girada = rotarCanvas(rec, pag.giro);
+                    if (rec !== copia) liberar(rec);
+                    rec = girada;
+                }
+                pag.recBlob = await aBlob(rec);
+                await aplicarModo(pag, rec);
                 if (rec !== copia) liberar(rec);
-                rec = girada;
+                pag.baseBlob = await baseListo;
             }
-            pag.recBlob = await aBlob(rec);
-            await aplicarModo(pag, rec); // cambia la vista rápida por la definitiva
-            if (rec !== copia) liberar(rec);
-            pag.baseBlob = await baseListo;
             if (paginas.includes(pag)) {
                 respaldarPagina(pag);
                 respaldarSesion();
@@ -562,13 +642,13 @@ function procesarEnFondo(pag, base) {
         } finally {
             liberar(copia);
             if (pag.procesando === tarea) pag.procesando = null; // si después la giraron, esa tarea sigue
-            // 2.12.2: quitar "Escaneando…" (si no se está arrastrando una página)
-            if (paginas.includes(pag) && !arr) mostrarPaginas();
+            if (paginas.includes(pag) && !arr) mostrarPaginas(); // quitar "Escaneando…"
         }
     });
     pag.procesando = tarea;
     return tarea;
 }
+
 
 // Mide qué tan nítida está la hoja (si es muy bajo, salió borrosa)
 function medirNitidez(base, esquinas) {
@@ -1675,8 +1755,15 @@ async function rotarPagina(i) {
         if (pag.turnoGiro !== turno || !paginas.includes(pag)) return; // la giraron otra vez o la borraron
         let base = null;
         try {
-            base = await aCanvas(pag.baseBlob);
-            await procesarPagina(pag, base); // endereza y gira desde la foto original, con el giro total
+            // 2.13: primero con el segundo trabajador; si no se puede, aquí mismo
+            const r = await escanearEnTrabajador(pag, pag.baseBlob, false);
+            if (r) {
+                olvidarLectura(pag);
+                ponerResultado(pag, r);
+            } else {
+                base = await aCanvas(pag.baseBlob);
+                await procesarPagina(pag, base); // endereza y gira desde la foto original, con el giro total
+            }
             if (paginas.includes(pag)) {
                 respaldarPagina(pag);
                 respaldarSesion();

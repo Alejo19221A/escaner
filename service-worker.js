@@ -4,7 +4,7 @@
 // Si no se cambia, los celulares NO reciben la versión nueva.
 // LIBRERIAS solo se cambia si se reemplaza o se agrega una librería en libs/.
 // =====================================================================
-const VERSION = '2.12.3';
+const VERSION = '2.13';
 const LIBRERIAS = '1';
 const CACHE_APP = `escaner-app-${VERSION}`;
 const CACHE_LIBS = `escaner-libs-${LIBRERIAS}`;
@@ -16,6 +16,7 @@ const ARCHIVOS_APP = [
   'estilos.css',
   'app.js',
   'historial.js',
+  'escaneo-worker.js',
   'manifest.json',
   'iconos/icono-192.png',
   'iconos/icono-512.png',
@@ -113,7 +114,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(recibirCompartidos(pedido));
     return;
   }
-    // 2.10.1: si el celular abre /recibir sin enviar el archivo (pedido GET), avisarlo
+  // 2.10.1: si el celular abre /recibir sin enviar el archivo (pedido GET), avisarlo
   if (pedido.mode === 'navigate' && new URL(pedido.url).pathname.endsWith('/recibir')) {
     e.respondWith(Response.redirect(new URL('./?recibir=get', self.registration.scope).href, 303));
     return;
