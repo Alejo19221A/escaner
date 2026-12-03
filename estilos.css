@@ -427,3 +427,14 @@ body.arrastrando { -webkit-user-select: none; user-select: none; }
 #tandaBtn { display: none; width: 100%; margin: 14px 0 0; padding: 14px; min-height: 48px;
             border: 2px dashed var(--modo); border-radius: 12px; background: white;
             color: var(--modo); font-size: 15px; font-weight: bold; }
+
+            /* ---------- Página escaneándose por debajo (2.12.2) ---------- */
+.pagina.procesandose img { opacity: 0.6; }
+.marcaProcesando { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%);
+                   display: flex; align-items: center; gap: 6px; white-space: nowrap;
+                   background: #202124e6; color: white; font-size: 12px; font-weight: bold;
+                   padding: 4px 10px; border-radius: 12px; }
+.girando { width: 12px; height: 12px; box-sizing: border-box; border: 2px solid #ffffff55;
+           border-top-color: white; border-radius: 50%; animation: girar 0.8s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+
