@@ -1,4 +1,4 @@
-const VERSION = '2.13.1';
+const VERSION = '2.14';
 const DPI = 200;               // calidad de cada hoja en el PDF (como un escáner de oficina)
 // 2.5: calidad del PDF (se elige en Más y queda guardada). 2.11: la foto recortada queda a 300 DPI (DPI_RECORTE)
 const CALIDADES = {
@@ -400,6 +400,8 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
             let borrosa = false;
             if (!esCaptura) {
                 let opciones = detectarCandidatos(base);
+                const ia = await buscarHojaIA(base); // 2.14
+                if (ia) opciones = [ia, ...opciones];
                 if (opciones.length) opciones = refinarVarias(base, opciones);
                 if (opciones.length) esquinas = opciones[0];
                 borrosa = medirNitidez(base, esquinas) < UMBRAL_NITIDEZ; // 2.3.1: avisar si salió borrosa
@@ -425,8 +427,11 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
         }
 
         // Hasta 3 propuestas automáticas, afinadas en los bordes
+        // 2.14: primero la IA; después las propuestas de OpenCV (para "Otra opción")
         let opciones = detectarCandidatos(base);
-        if (opciones.length) opciones = refinarVarias(base, opciones);
+        const ia = await buscarHojaIA(base);
+        if (ia) opciones = [ia, ...opciones];
+        if (opciones.length) opciones = sinRepetidas(refinarVarias(base, opciones), base).slice(0, 3);
         const detectada = opciones.length > 0;
         const borrosa = detectada && medirNitidez(base, opciones[0]) < UMBRAL_NITIDEZ;
 
@@ -436,6 +441,7 @@ async function manejarFoto(archivo, deGaleria = false, lote = null) {
                 ? '✅ Revisa el recorte. ¿No es la hoja? Toca 🔄 Otra opción'
                 : '✅ Revisa el recorte y toca Listo';
         }
+        if (ia && !borrosa) mensaje = '🤖 La IA encontró la hoja: revisa y toca Listo'; // 2.14
         if (borrosa) mensaje = '⚠️ La foto salió borrosa: toca Cancelar y tómala otra vez';
 
         // Siempre se muestra el editor para confirmar
@@ -579,6 +585,45 @@ function ponerResultado(pag, r) {
     pag.ancho = r.ancho;
     pag.alto = r.alto;
     pag.formato = r.formato;
+}
+
+
+// 2.14: la IA busca la hoja (en el segundo trabajador). Devuelve las 4 esquinas o null
+async function buscarHojaIA(base) {
+    iniciarTrabajador();
+    // Si el trabajador todavía está cargando, no se espera: se usa OpenCV como antes
+    const listo = await Promise.race([trabajadorListo, new Promise(r => setTimeout(() => r(false), 50))]);
+    if (!listo) return null;
+    let imagen;
+    try {
+        imagen = await createImageBitmap(base, { resizeWidth: 224, resizeHeight: 224, resizeQuality: 'high' });
+    } catch (err) { console.error(err); return null; }
+    const id = ++pedidoId;
+    const r = await new Promise(resolve => {
+        const tiempo = setTimeout(() => { pedidosTrabajador.delete(id); resolve(null); }, 15000);
+        pedidosTrabajador.set(id, {
+            resolve: m => { clearTimeout(tiempo); resolve(m); },
+            reject: err => { clearTimeout(tiempo); console.error(err); resolve(null); }
+        });
+        trabajador.postMessage({ tipo: 'detectar', id, imagen }, [imagen]);
+    });
+    if (!r || r.score < 0.5) return null; // la IA no está segura de que haya una hoja
+    const c = r.coords;
+    const lim = (v, max) => Math.min(max, Math.max(0, v));
+    return ordenarEsquinas([0, 2, 4, 6].map(i => ({
+        x: lim(c[i] * base.width, base.width),
+        y: lim(c[i + 1] * base.height, base.height)
+    })));
+}
+
+// Quita propuestas casi iguales (para que "Otra opción" muestre recortes distintos)
+function sinRepetidas(lista, base) {
+    const diag = Math.hypot(base.width, base.height);
+    const res = [];
+    for (const o of lista) {
+        if (!res.some(e => Math.max(...e.map((p, i) => distancia(p, o[i]))) < diag * 0.03)) res.push(o);
+    }
+    return res;
 }
 
 
@@ -1663,6 +1708,35 @@ calidadDlg.addEventListener('click', async e => {
 });
 
 marcarCalidad();
+
+
+// 2.14: la IA busca la hoja (en el segundo trabajador). Devuelve las 4 esquinas o null
+async function buscarHojaIA(base) {
+    iniciarTrabajador();
+    // Si el trabajador todavía está cargando, no se espera: se usa OpenCV como antes
+    const listo = await Promise.race([trabajadorListo, new Promise(r => setTimeout(() => r(false), 50))]);
+    if (!listo) return null;
+    let imagen;
+    try {
+        imagen = await createImageBitmap(base, { resizeWidth: 224, resizeHeight: 224, resizeQuality: 'high' });
+    } catch (err) { console.error(err); return null; }
+    const id = ++pedidoId;
+    const r = await new Promise(resolve => {
+        const tiempo = setTimeout(() => { pedidosTrabajador.delete(id); resolve(null); }, 15000);
+        pedidosTrabajador.set(id, {
+            resolve: m => { clearTimeout(tiempo); resolve(m); },
+            reject: err => { clearTimeout(tiempo); console.error(err); resolve(null); }
+        });
+        trabajador.postMessage({ tipo: 'detectar', id, imagen }, [imagen]);
+    });
+    if (!r || r.score < 0.5) return null; // la IA no está segura de que haya una hoja
+    const c = r.coords;
+    const lim = (v, max) => Math.min(max, Math.max(0, v));
+    return ordenarEsquinas([0, 2, 4, 6].map(i => ({
+        x: lim(c[i] * base.width, base.width),
+        y: lim(c[i + 1] * base.height, base.height)
+    })));
+}
 
 // ---------- 9. Mostrar, ordenar, girar y borrar páginas ----------
 function mostrarPaginas() {

@@ -274,8 +274,63 @@ async function hojaFinal(rec, filtro, calidad) {
     return res;
 }
 
+// ---------- 2.14: IA para encontrar la hoja (DocCornerNet, MIT) ----------
+// Corre aquí, dentro del celular: la foto no sale a ningún lado
+let sesionIA = null;
+function cargarIA() {
+    if (!sesionIA) {
+        sesionIA = (async () => {
+            importScripts('libs/ia/ort.wasm.min.js');
+            ort.env.wasm.wasmPaths = new URL('libs/ia/', self.location.href).href;
+            ort.env.wasm.numThreads = 1;
+            return ort.InferenceSession.create(new URL('libs/ia/doccornernet_lean.ort', self.location.href).href,
+                { executionProviders: ['wasm'] });
+        })();
+        sesionIA.catch(err => { console.error('La IA no cargó:', err); sesionIA = null; });
+    }
+    return sesionIA;
+}
+setTimeout(() => cargarIA().catch(() => { }), 1500); // se carga por adelantado
+
+const MEDIA_IA = [0.485, 0.456, 0.406], DESV_IA = [0.229, 0.224, 0.225];
+async function detectarHoja(imagen) {
+    const sesion = await cargarIA();
+    const c = lienzo(224, 224);
+    const ctx = c.getContext('2d');
+    ctx.drawImage(imagen, 0, 0, 224, 224);
+    imagen.close();
+    const p = ctx.getImageData(0, 0, 224, 224).data;
+    const datos = new Float32Array(224 * 224 * 3);
+    for (let i = 0, j = 0; i < p.length; i += 4, j += 3) {
+        for (let k = 0; k < 3; k++) datos[j + k] = (p[i + k] / 255 - MEDIA_IA[k]) / DESV_IA[k];
+    }
+    const entrada = new ort.Tensor('float32', datos, [1, 224, 224, 3]);
+    const salida = await sesion.run({ [sesion.inputNames[0]]: entrada });
+    let coords = null, logit = 0;
+    for (const nombre of sesion.outputNames) {
+        const t = salida[nombre];
+        if (t.data.length === 8) coords = Array.from(t.data);
+        else if (t.data.length === 1) logit = t.data[0];
+    }
+    if (!coords) throw new Error('La IA no devolvió esquinas');
+    return { coords, score: 1 / (1 + Math.exp(-logit)) };
+}
+
+
+
 // ---------- Pedidos de la app: "escanea esta hoja" ----------
 self.onmessage = async e => {
+    // 2.14: pedido de la IA ("¿dónde está la hoja?")
+    if (e.data.tipo === 'detectar') {
+        const { id, imagen } = e.data;
+        try {
+            const r = await detectarHoja(imagen);
+            postMessage({ id, ok: true, coords: r.coords, score: r.score });
+        } catch (err) {
+            postMessage({ id, ok: false, mensaje: String((err && err.message) || err) });
+        }
+        return;
+    }
     const { id, imagen, esquinas, giro, filtro, calidad, conBase } = e.data;
     let base = null, rec = null;
     try {

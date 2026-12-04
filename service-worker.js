@@ -4,7 +4,7 @@
 // Si no se cambia, los celulares NO reciben la versión nueva.
 // LIBRERIAS solo se cambia si se reemplaza o se agrega una librería en libs/.
 // =====================================================================
-const VERSION = '2.13.1';
+const VERSION = '2.14';
 const LIBRERIAS = '1';
 const CACHE_APP = `escaner-app-${VERSION}`;
 const CACHE_LIBS = `escaner-libs-${LIBRERIAS}`;
@@ -35,9 +35,12 @@ const ARCHIVOS_LIBS = [
   'libs/tesseract/worker.min.js',
   'libs/tesseract/tesseract-core-lstm.wasm.js',
   'libs/tesseract/tesseract-core-simd-lstm.wasm.js',
-  'libs/tesseract/tesseract-core-simd-lstm.wasm.js',
   'libs/tesseract/spa.traineddata.gz',
-  'libs/pdf-lib.min.js'
+  'libs/pdf-lib.min.js',
+  'libs/ia/ort.wasm.min.js',
+  'libs/ia/ort-wasm-simd-threaded.mjs',
+  'libs/ia/ort-wasm-simd-threaded.wasm',
+  'libs/ia/doccornernet_lean.ort'
 ];
 
 // Instalar: guardar todo en el celular
